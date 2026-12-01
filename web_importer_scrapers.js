@@ -1394,11 +1394,11 @@
         );
 
         if (activeCrawlController?.tocOnly) {
-            return { title, author, summary, cover, tags, chapters: [], chapterList: chapterLinks, totalChapterCount: chapterLinks.length, isEpub: false, sourceUrl: url };
+            return { title, author, summary, cover, tags, chapters: [], chapterList: chapterLinks, totalChapterCount: chapterLinks.length, isEpub: false, source: 'NovelFull', sourceUrl: url };
         }
 
         progressCb?.(` Loaded ${chapters.length} chapters (~${totalWords.toLocaleString()} words)!`, 100);
-        return { title, author, summary, cover, tags, chapters, chapterList: chapterLinks, totalChapterCount: chapterLinks.length, isEpub: false, sourceUrl: url };
+        return { title, author, summary, cover, tags, chapters, chapterList: chapterLinks, totalChapterCount: chapterLinks.length, isEpub: false, source: 'NovelFull', sourceUrl: url };
     }
 
     // --- E1. NOVELBIN & MVLEMPYR TEMPLATE (novel-bin.com, novelbin.me, mvlempyr.com) ---
@@ -1435,26 +1435,39 @@
             console.log(`[NovelBin] Reusing pre-indexed TOC (${existingTOC.length} chapters) for resume session.`);
             chapterLinks = [...existingTOC];
         } else {
-            // First check if novel has AJAX chapter archive (NovelBin backend)
-            const novelId = (html.match(/data-novel-id=["'](\d+)["']/i) || html.match(/novelId\s*=\s*['"]?(\d+)['"]?/i) || html.match(/id=["']novel_id["'][^>]*value=["'](\d+)["']/i) || [])[1];
+            // First check if novel has AJAX chapter archive (NovelBin backend — supports both numeric IDs and string slugs)
+            const novelId = (
+                doc.querySelector('[data-novel-id]')?.getAttribute('data-novel-id') ||
+                html.match(/data-novel-id=["']([^"']+)["']/i)?.[1] ||
+                html.match(/novelId\s*=\s*['"]([^'"]+)['"]/i)?.[1] ||
+                html.match(/id=["']novel_id["'][^>]*value=["']([^"']+)["']/i)?.[1] ||
+                ''
+            ).trim();
+            const collectNovelBinLinks = (rootDoc) => {
+                const seen = new Set();
+                rootDoc.querySelectorAll('ul.list-chapter li a, option[value], a[href*="/chapter"]').forEach(el => {
+                    const href = el.tagName === 'OPTION' ? el.getAttribute('value') : el.getAttribute('href');
+                    if (href && !seen.has(href)) {
+                        seen.add(href);
+                        const fullUrl = href.startsWith('http') ? href : new URL(href, origin).href;
+                        const chTitle = (el.getAttribute('title') || el.textContent || '').trim();
+                        chapterLinks.push({ url: fullUrl, title: chTitle, _origIdx: chapterLinks.length });
+                    }
+                });
+            };
             if (novelId) {
-                try {
-                    progressCb?.('Fetching complete chapter index from AJAX archive...', 25);
-                    const archiveHtml = await fetchHtml(`${origin}/ajax/chapter-archive?novelId=${novelId}&_t=${Date.now()}`, {
-                        headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
-                    });
-                    const aDoc = new DOMParser().parseFromString(archiveHtml, 'text/html');
-                    const seen = new Set();
-                    aDoc.querySelectorAll('ul.list-chapter li a, a[href*="/chapter"]').forEach(a => {
-                        const href = a.getAttribute('href');
-                        if (href && !seen.has(href)) {
-                            seen.add(href);
-                            const fullUrl = href.startsWith('http') ? href : new URL(href, origin).href;
-                            chapterLinks.push({ url: fullUrl, title: a.textContent?.trim() || a.getAttribute('title') });
-                        }
-                    });
-                } catch (ajaxErr) {
-                    console.warn('NovelBin AJAX archive error, fallback to page DOM:', ajaxErr);
+                progressCb?.('Fetching complete chapter index from AJAX archive...', 25);
+                for (const ep of ['chapter-archive', 'chapter-option']) {
+                    if (chapterLinks.length > 0) break;
+                    try {
+                        const archiveHtml = await fetchHtml(`${origin}/ajax/${ep}?novelId=${encodeURIComponent(novelId)}&_t=${Date.now()}`, {
+                            headers: { 'Referer': bookUrl, 'X-Requested-With': 'XMLHttpRequest', 'Cache-Control': 'no-cache' },
+                            context: 'NovelBin TOC'
+                        });
+                        collectNovelBinLinks(new DOMParser().parseFromString(archiveHtml, 'text/html'));
+                    } catch (ajaxErr) {
+                        console.warn(`NovelBin ${ep} fallback:`, ajaxErr);
+                    }
                 }
             }
 
@@ -1469,21 +1482,37 @@
                         seen.add(href);
                         const fullUrl = href.startsWith('http') ? href : new URL(href, origin).href;
                         const chTitle = a.getAttribute('title') || a.querySelector('.nchr-text')?.textContent?.trim() || a.textContent?.trim();
-                        chapterLinks.push({ url: fullUrl, title: chTitle });
+                        chapterLinks.push({ url: fullUrl, title: chTitle, _origIdx: chapterLinks.length });
                     }
                 }
             }
 
-            // Natural sort by chapter number to guarantee correct chronological order
+            // Preserve canonical archive order (flip only if reversed); fallback cleanly via _origIdx
             if (chapterLinks.length > 1) {
-                const getChWeight = (item, idx) => {
-                    const t = (item.title || '').trim().toLowerCase();
-                    if (/^(prologue|preface|intro|foreword|序章|序)\b/i.test(t)) return -999999 + idx * 0.001;
-                    if (/^(epilogue|afterword|postscript|终章|尾声)\b/i.test(t) && !/chapter\s*\d+/i.test(t)) return 999999 + idx * 0.001;
-                    const m = (item.title || '').match(/(?:chapter|ch\.?|ep\.?|part)\s*(\d+(?:\.\d+)?)/i) || (item.url || '').match(/\/chapter-(\d+(?:\.\d+)?)/i);
-                    return m ? parseFloat(m[1]) : idx;
+                const extractNum = (item) => {
+                    const m = (item.title || '').match(/(?:chapter|ch\.?|ep\.?|part)\s*(\d+(?:\.\d+)?)/i) || (item.url || '').match(/\/c?chapter[-_](\d+(?:\.\d+)?)/i);
+                    return m ? parseFloat(m[1]) : null;
                 };
-                chapterLinks.sort((a, b) => getChWeight(a, 0) - getChWeight(b, 0));
+                const firstNum = extractNum(chapterLinks[0]);
+                const lastNum = extractNum(chapterLinks[chapterLinks.length - 1]);
+                if (firstNum !== null && lastNum !== null && firstNum > lastNum) {
+                    chapterLinks.reverse();
+                    chapterLinks.forEach((it, i) => { it._origIdx = i; });
+                } else {
+                    const getChWeight = (item) => {
+                        const t = (item.title || '').trim().toLowerCase();
+                        if (/^(prologue|preface|intro|foreword|序章|序)\b/i.test(t)) return -999999 + (item._origIdx || 0) * 0.001;
+                        if (/^(epilogue|afterword|postscript|终章|尾声)\b/i.test(t) && !/chapter\s*\d+/i.test(t)) return 999999 + (item._origIdx || 0) * 0.001;
+                        const num = extractNum(item);
+                        return num !== null ? num : (item._origIdx ?? 0);
+                    };
+                    let outOfOrder = false;
+                    for (let i = 1; i < chapterLinks.length; i++) {
+                        if (getChWeight(chapterLinks[i]) < getChWeight(chapterLinks[i - 1])) { outOfOrder = true; break; }
+                    }
+                    if (outOfOrder) chapterLinks.sort((a, b) => getChWeight(a) - getChWeight(b));
+                }
+                chapterLinks.forEach(it => { delete it._origIdx; });
             }
         }
 
@@ -1494,14 +1523,17 @@
         const { chapters, totalWords } = await crawlChapterPool(
             chapterLinks,
             async (item) => {
-                const chHtml = await fetchHtml(item.url);
+                const chHtml = await fetchHtml(item.url, { headers: { 'Referer': bookUrl }, context: 'NovelBin' });
                 const chDoc = new DOMParser().parseFromString(chHtml, 'text/html');
-                const contentEl = chDoc.querySelector('#chr-content, .chr-c, #chapter-content, .chapter-content') || chDoc.body;
-                
-                // Clean ads, scripts, and reporting widgets
-                contentEl.querySelectorAll('.ads, .ad, [class*="advertisement"], script, style, .report-chapter, .desc-text').forEach(e => e.remove());
-                
-                // Remove repeated "Chapter X" first-line headers if present
+                const contentEl = chDoc.querySelector('#chr-content, .chr-c, #chapter-content, .chapter-content, #chapter-c, .chapter-c');
+                if (!contentEl) {
+                    const err = new Error('NovelBin missing_chapter_body on ' + item.url);
+                    err.httpStatus = 503;
+                    throw err;
+                }
+
+                contentEl.querySelectorAll('script, style, iframe, noscript, .ads, .ad, [class*="advertisement"], .report-chapter, .desc-text, .unlock-buttons, .chr-nav, .alert').forEach(e => e.remove());
+
                 const firstChild = contentEl.firstElementChild;
                 if (firstChild && /^\s*chapter\s+\d+/i.test(firstChild.textContent.trim())) {
                     firstChild.remove();
@@ -1510,18 +1542,18 @@
                 const chTitle = chDoc.querySelector('.chr-title, .chapter-title, h2')?.textContent?.trim() || item.title;
                 return { title: chTitle, text: cleanChapterHtmlWithImages(contentEl.innerHTML || contentEl.textContent || '') };
             },
-            8,
+            3,
             progressCb,
             { title, author, summary, cover, chapterList: chapterLinks },
-            { delayMs: 100 }
+            { delayMs: 320 }
         );
 
         if (activeCrawlController?.tocOnly) {
-            return { title, author, summary, cover, tags, chapters: [], chapterList: chapterLinks, totalChapterCount: chapterLinks.length, isEpub: false, sourceUrl: url };
+            return { title, author, summary, cover, tags, chapters: [], chapterList: chapterLinks, totalChapterCount: chapterLinks.length, isEpub: false, source: 'NovelBin', sourceUrl: url };
         }
 
         progressCb?.(` Loaded ${chapters.length}/${chapterLinks.length} chapters from NovelBin (~${totalWords.toLocaleString()} words)!`, 100);
-        return { title, author, summary, cover, tags, chapters, chapterList: chapterLinks, totalChapterCount: chapterLinks.length, isEpub: false, sourceUrl: url };
+        return { title, author, summary, cover, tags, chapters, chapterList: chapterLinks, totalChapterCount: chapterLinks.length, isEpub: false, source: 'NovelBin', sourceUrl: url };
     }
 
     // --- F. NOVELFIRE TEMPLATE (novelfire.net) ---
@@ -1705,14 +1737,21 @@
 
                 const chDoc = new DOMParser().parseFromString(chHtml, 'text/html');
                 const contentEl = chDoc.querySelector('.d-chapter-content, #chapter-container, #chapter-article, div#content, .chapter-content, #chr-content, .chr-c') || chDoc.body;
-                
+
                 contentEl.querySelectorAll('.ads, .ad, [class*="advertisement"], script, style, .report-chapter, .desc-text, .cmt, .box-notice, .chapternav, .nf-ads, #chapter-nav').forEach(e => e.remove());
-                if (contentEl.firstElementChild && /^\s*chapter\s+\d+/i.test(contentEl.firstElementChild.textContent.trim())) {
-                    contentEl.firstElementChild.remove();
+                for (let hi = 0; hi < 2 && contentEl.firstElementChild; hi++) {
+                    const firstTxt = (contentEl.firstElementChild.textContent || '').replace(/\s+/g, ' ').trim();
+                    if (/^(?:chapter|ch\.?)\s*\d+/i.test(firstTxt) || (title && firstTxt.toLowerCase().startsWith(title.toLowerCase()) && /\bchapter\s*\d+/i.test(firstTxt))) contentEl.firstElementChild.remove();
+                    else break;
                 }
 
-                const cleanChFn = (typeof cleanChapterTitle === 'function') ? cleanChapterTitle : ((typeof window !== 'undefined' && window.cleanChapterTitle) ? window.cleanChapterTitle : ((t, n) => String(t || '').replace(/\s*[-|–—:•~]\s*(?:Novel\s*Fire|Novelfire).*$/i, '').trim()));
-                let rawChTitle = chDoc.querySelector('.chapter-title, h1.chapter-title, h1')?.textContent?.trim() || item.title;
+                const cleanChFn = (typeof cleanChapterTitle === 'function') ? cleanChapterTitle : ((typeof window !== 'undefined' && window.cleanChapterTitle) ? window.cleanChapterTitle : ((t, n) => String(t || '').trim()));
+                let rawChTitle = chDoc.querySelector('span.chapter-title, .chapter-title, .chapter-name')?.textContent?.trim() || '';
+                if (!rawChTitle) {
+                    const h1El = chDoc.querySelector('h1.chapter-title, h1');
+                    if (h1El) { const cl = h1El.cloneNode(true); cl.querySelectorAll('.booktitle, .words, small, span[hidden]').forEach(e => e.remove()); rawChTitle = cl.textContent?.trim() || ''; }
+                }
+                if (!rawChTitle) rawChTitle = item.title;
                 let chTitle = cleanChFn(rawChTitle, title);
                 let cleanedText = cleanChapterHtmlWithImages(contentEl.innerHTML || contentEl.textContent || '');
                 let words = cleanedText.split(/\s+/).filter(Boolean).length;
@@ -1745,7 +1784,7 @@
         );
 
         progressCb?.(`Downloaded ${chapters.length} NovelFire chapters!`, 100);
-        return { title, author, summary, cover, tags, chapters, totalWords, isEpub: false, sourceUrl: bookUrl };
+        return { title, author, summary, cover, tags, chapters, totalWords, isEpub: false, source: 'NovelFire', sourceUrl: bookUrl };
     }
 
     // --- F. LOFTER (WITH HIGH-RES ARTWORK) ---
@@ -1959,22 +1998,40 @@
             console.log(`[NovelBuddy] Using verified update TOC (${options.chapterList.length} chapters).`);
             chapterLinks = [...options.chapterList];
         } else if (mangaId) {
-            // First fetch complete chapter index via official REST API
+            // Paginated REST API fetch (handles >500 chapters and servers ignoring page param via seen-set dedupe)
             try {
                 progressCb?.('Fetching complete chapter index from NovelBuddy API...', 25);
-                const resText = await fetchHtml(`${apiUrl}/titles/${mangaId}/chapters?limit=500&_t=${Date.now()}`, {
-                    headers: { 'Referer': bookUrl, 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
-                });
-                const resJson = JSON.parse(resText);
-                const chItems = resJson?.data?.chapters || (Array.isArray(resJson?.data) ? resJson.data : []);
-                if (Array.isArray(chItems) && chItems.length > 0) {
-                    chapterLinks = chItems.map(c => ({
-                        id: c.id,
-                        mangaId: mangaId,
-                        title: c.name || `Chapter ${c.number || ''}`,
-                        number: typeof c.number === 'number' ? c.number : parseFloat(c.number || '0'),
-                        url: c.url ? (c.url.startsWith('http') ? c.url : new URL(c.url, origin).href) : ''
-                    }));
+                const seenKeys = new Set();
+                const baseSlug = manga.slug || 'novel';
+                for (let page = 1; page <= 20; page++) {
+                    const resText = await fetchHtml(`${apiUrl}/titles/${mangaId}/chapters?limit=500&page=${page}&_t=${Date.now()}`, {
+                        headers: { 'Referer': bookUrl, 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' },
+                        context: 'NovelBuddy TOC'
+                    });
+                    const resJson = JSON.parse(resText);
+                    const chItems = resJson?.data?.chapters || (Array.isArray(resJson?.data) ? resJson.data : []);
+                    if (!Array.isArray(chItems) || chItems.length === 0) break;
+                    let added = 0;
+                    for (const c of chItems) {
+                        const key = String(c.id || c.url || c.slug || '');
+                        if (key && seenKeys.has(key)) continue;
+                        if (key) seenKeys.add(key);
+                        const rawHref = c.url ? c.url : (c.slug ? `/${baseSlug}/${c.slug}` : '');
+                        const fullUrl = rawHref ? (rawHref.startsWith('http') ? rawHref : new URL(rawHref, origin).href) : '';
+                        const numVal = Number(c.number);
+                        chapterLinks.push({
+                            id: c.id,
+                            mangaId: mangaId,
+                            title: c.name || (Number.isFinite(numVal) ? `Chapter ${numVal}` : `Chapter ${chapterLinks.length + 1}`),
+                            number: (c.number !== null && c.number !== undefined && c.number !== '' && Number.isFinite(numVal)) ? numVal : null,
+                            url: fullUrl,
+                            _origIdx: chapterLinks.length
+                        });
+                        added++;
+                    }
+                    const meta = resJson?.data?.pagination || resJson?.meta || {};
+                    const lastPage = Number(meta.last_page || meta.total_pages || meta.totalPages || 0);
+                    if (added === 0 || (lastPage > 0 && page >= lastPage)) break;
                 }
             } catch (apiErr) {
                 console.warn('NovelBuddy API chapter list error, fallback to page props:', apiErr);
@@ -1983,13 +2040,17 @@
 
         // Fallback to initialManga.chapters or page DOM if API was unavailable
         if (chapterLinks.length === 0 && Array.isArray(manga.chapters) && manga.chapters.length > 0) {
-            chapterLinks = manga.chapters.map(c => ({
-                id: c.id,
-                mangaId: mangaId,
-                title: c.name || `Chapter ${c.number || ''}`,
-                number: typeof c.number === 'number' ? c.number : parseFloat(c.number || '0'),
-                url: c.slug ? `${origin}/${manga.slug || 'novel'}/${c.slug}` : ''
-            }));
+            chapterLinks = manga.chapters.map((c, idx) => {
+                const numVal = Number(c.number);
+                return {
+                    id: c.id,
+                    mangaId: mangaId,
+                    title: c.name || (Number.isFinite(numVal) ? `Chapter ${numVal}` : `Chapter ${idx + 1}`),
+                    number: (c.number !== null && c.number !== undefined && c.number !== '' && Number.isFinite(numVal)) ? numVal : null,
+                    url: c.slug ? `${origin}/${manga.slug || 'novel'}/${c.slug}` : '',
+                    _origIdx: idx
+                };
+            });
         }
         if (chapterLinks.length === 0) {
             const seen = new Set();
@@ -1999,21 +2060,20 @@
                     seen.add(href);
                     const fullUrl = href.startsWith('http') ? href : new URL(href, origin).href;
                     const chTitle = a.textContent?.trim() || a.getAttribute('title') || `Chapter ${chapterLinks.length + 1}`;
-                    chapterLinks.push({ url: fullUrl, title: chTitle });
+                    chapterLinks.push({ url: fullUrl, title: chTitle, _origIdx: chapterLinks.length });
                 }
             });
         }
 
-        // Chronological natural sort
+        // Deterministic chronological sort (only compare numeric values when finite; fallback to _origIdx)
         if (chapterLinks.length > 1) {
-            chapterLinks.sort((a, b) => {
-                if (typeof a.number === 'number' && typeof b.number === 'number' && a.number !== b.number) {
-                    return a.number - b.number;
-                }
-                const mA = (a.title || '').match(/(?:chapter|ch\.?)\s*(\d+(?:\.\d+)?)/i) || (a.url || '').match(/chapter-(\d+(?:\.\d+)?)/i);
-                const mB = (b.title || '').match(/(?:chapter|ch\.?)\s*(\d+(?:\.\d+)?)/i) || (b.url || '').match(/chapter-(\d+(?:\.\d+)?)/i);
-                return (mA ? parseFloat(mA[1]) : 0) - (mB ? parseFloat(mB[1]) : 0);
-            });
+            const getWeight = (item) => {
+                if (typeof item.number === 'number' && Number.isFinite(item.number)) return item.number;
+                const m = (item.title || '').match(/(?:chapter|ch\.?|ep\.?)\s*(\d+(?:\.\d+)?)/i) || (item.url || '').match(/chapter-(\d+(?:\.\d+)?)/i);
+                return m ? parseFloat(m[1]) : (item._origIdx ?? 0);
+            };
+            chapterLinks.sort((a, b) => getWeight(a) - getWeight(b));
+            chapterLinks.forEach(it => { delete it._origIdx; });
         }
 
         if (chapterLinks.length === 0) chapterLinks = [{ url, title: 'Chapter 1' }];
@@ -2028,11 +2088,12 @@
         const { chapters, totalWords } = await crawlChapterPool(
             chapterLinks,
             async (item) => {
-                // High-speed direct REST API attempt
+                let lastApiErr = null;
                 if (item.mangaId && item.id) {
                     try {
                         const chRes = await fetchHtml(`${apiUrl}/titles/${item.mangaId}/chapters/${item.id}`, {
-                            headers: { 'Referer': item.url || bookUrl }
+                            headers: { 'Referer': item.url || bookUrl },
+                            context: 'NovelBuddy API'
                         });
                         const chJson = JSON.parse(chRes);
                         const chObj = chJson?.data?.chapter || chJson?.data;
@@ -2040,11 +2101,25 @@
                         if (contentHtml && contentHtml.length > 50) {
                             return { title: chObj.name || item.title, text: cleanChapterHtmlWithImages(contentHtml) };
                         }
-                    } catch (_) {}
+                    } catch (apiErr) {
+                        lastApiErr = apiErr;
+                        const st = Number(apiErr?.httpStatus || 0);
+                        if (!item.url && (apiErr?.isCloudflare || apiErr?.challengeType === 'rate_limit' || st === 429 || st === 503)) {
+                            throw apiErr;
+                        }
+                    }
+                }
+                if (!item.url) {
+                    throw lastApiErr || Object.assign(new Error('NovelBuddy missing_chapter_url'), { httpStatus: 503 });
                 }
 
                 // SSR __NEXT_DATA__ or HTML DOM fallback
-                const chHtml = await fetchHtml(item.url, { headers: { 'Referer': bookUrl } });
+                let chHtml;
+                try {
+                    chHtml = await fetchHtml(item.url, { headers: { 'Referer': bookUrl }, context: 'NovelBuddy HTML' });
+                } catch (htmlErr) {
+                    throw lastApiErr || htmlErr;
+                }
                 const chNext = chHtml.match(/<script\s+id=["']__NEXT_DATA__[^>]*>([\s\S]*?)<\/script>/i);
                 if (chNext) {
                     try {
@@ -2057,23 +2132,26 @@
                 }
 
                 const chDoc = new DOMParser().parseFromString(chHtml, 'text/html');
-                const contentEl = chDoc.querySelector('#chapter-article, .chapter-content, .content-inner, .reading-content, .novel-tts-content') || chDoc.body;
-                contentEl.querySelectorAll('.ads, .ad, [class*="advertisement"], script, style, .report-chapter, .desc-text').forEach(e => e.remove());
+                const contentEl = chDoc.querySelector('#chapter-article, .chapter-content, .content-inner, .reading-content, .novel-tts-content, #chr-content, .chapter__content');
+                if (!contentEl) {
+                    throw lastApiErr || Object.assign(new Error('NovelBuddy missing_chapter_body on ' + item.url), { httpStatus: 503 });
+                }
+                contentEl.querySelectorAll('.ads, .ad, [class*="advertisement"], script, style, iframe, noscript, .report-chapter, .desc-text').forEach(e => e.remove());
                 const chTitle = chDoc.querySelector('h1, h2, .chapter-title')?.textContent?.trim() || item.title;
                 return { title: chTitle, text: cleanChapterHtmlWithImages(contentEl.innerHTML || contentEl.textContent || '') };
             },
-            8,
+            5,
             progressCb,
-            { title, author, summary, cover, chapterList: chapterLinks },
-            { delayMs: 50 }
+            { title, author, summary, cover, source: 'NovelBuddy', chapterList: chapterLinks },
+            { delayMs: 80 }
         );
 
         if (activeCrawlController?.tocOnly) {
-            return { title, author, summary, cover, tags, chapters: [], chapterList: chapterLinks, totalChapterCount: chapterLinks.length, isEpub: false, sourceUrl: url };
+            return { title, author, summary, cover, tags, chapters: [], chapterList: chapterLinks, totalChapterCount: chapterLinks.length, isEpub: false, source: 'NovelBuddy', sourceUrl: url };
         }
 
         progressCb?.(` Loaded ${chapters.length}/${chapterLinks.length} chapters from NovelBuddy (~${totalWords.toLocaleString()} words)!`, 100);
-        return { title, author, summary, cover, tags, chapters, chapterList: chapterLinks, totalChapterCount: chapterLinks.length, isEpub: false, sourceUrl: url };
+        return { title, author, summary, cover, tags, chapters, chapterList: chapterLinks, totalChapterCount: chapterLinks.length, isEpub: false, source: 'NovelBuddy', sourceUrl: url };
     }
 
     // --- H. LNORI TEMPLATE (lnori.org / lnori.com - Single Book & Multi-Volume Series) ---

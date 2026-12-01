@@ -206,6 +206,9 @@
       try { return localStorage.getItem('gemini_update_grace_window') === 'true'; } catch (_) { return false; }
     });
     const [optimizingStorage, setOptimizingStorage] = useState(false);
+    const [adbLoggingEnabled, setAdbLoggingEnabled] = useState(() => {
+      try { return localStorage.getItem('gemini_adb_logging') !== 'false'; } catch (_) { return true; }
+    });
 
     const activeSubViewRef = useRef(activeSubView);
     activeSubViewRef.current = activeSubView;
@@ -1190,7 +1193,7 @@
     // ── Sub-View 7: Hardware, Telemetry & App Build ──
     if (activeSubView === 'system') {
       return h('div', { className: 'omni-subpage-pad' },
-        subHeader('Hardware, Telemetry & System', `v${appVersion} (Build ${appVersionCode || 8566})`),
+        subHeader('Hardware, Telemetry & System', `v${appVersion} (Build ${appVersionCode || 8567})`),
 
         availableUpdate && h('div', {
           style: {
@@ -1214,6 +1217,21 @@
           }, isUpdating ? 'Updating...' : 'Install Update')
         ),
 
+        sectionTitle('TRUE ADB & LIVE LOGCAT', 'ANDROID DEBUG'),
+        switchRow('Mirror App Events to Android ADB Logcat', adbLoggingEnabled, (v) => {
+          setAdbLoggingEnabled(v);
+          window.updateAdbLogConfig?.({ adbLogging: v });
+          if (v) window.AppLogger?.log('info', 'ADBLog', 'Android ADB Logcat mirroring enabled.');
+          toast(v ? 'ADB Logcat mirroring enabled (tag GeminiTL-*).' : 'ADB Logcat mirroring disabled.', 'info');
+        }),
+        h('div', { className: 'omni-hairline-row', style: { justifyContent: 'space-between', padding: '14px 0' } },
+          h('div', { style: { minWidth: 0, flex: 1, paddingRight: 10 } },
+            h('div', { style: { fontSize: 13.5, fontWeight: 500, color: '#F5F5F5' } }, 'Diagnostics & Live Logcat'),
+            h('div', { style: { fontSize: 11, fontFamily: "'IBM Plex Mono', monospace", color: 'rgba(255,255,255,0.45)', marginTop: 2 } }, 'adb logcat -s "GeminiTL-*:*"')
+          ),
+          h('button', { type: 'button', style: ghostBtnStyle, onClick: () => setLogsModalOpen(true) }, ic('Terminal', 13), 'Open Logcat')
+        ),
+
         sectionTitle('HARDWARE & KEEP-AWAKE', null),
         switchRow('Keep Screen & Device Awake (WakeLock)', deviceWakeLock, (v) => {
           setDeviceWakeLock(v);
@@ -1221,10 +1239,6 @@
           if (!v && window.NativeBridge?.releaseWakeLock) window.NativeBridge.releaseWakeLock();
         }),
         switchRow('Show Live Logs on Translate Tab', showLiveLogs, setShowLiveLogs),
-        h('div', { className: 'omni-hairline-row', style: { justifyContent: 'space-between', padding: '14px 0' } },
-          h('span', { style: { fontSize: 13.5, fontWeight: 500, color: '#F5F5F5' } }, 'System & API Logs'),
-          h('button', { type: 'button', style: ghostBtnStyle, onClick: () => setLogsModalOpen(true) }, ic('FileText', 13), 'View Live Logs')
-        ),
 
         sectionTitle('LIVE AGENT TELEMETRY (LOCAL WI-FI)', telemetryStatus === 'connected' ? 'CONNECTED' : null),
         switchRow('Stream Real-time Logs to Agent (PC)', telemetryEnabled, (v) => {
@@ -1264,7 +1278,7 @@
         sectionTitle('APP BUILD & ANDROID PERMISSIONS', `v${appVersion}`),
         h('div', { className: 'omni-hairline-row', style: { justifyContent: 'space-between', padding: '14px 0' } },
           h('span', { style: { fontSize: 13.5, fontWeight: 500, color: '#F5F5F5' } }, 'Check for App Updates'),
-          h('button', { type: 'button', style: ghostBtnStyle, onClick: () => checkForAppUpdate(true) }, ic('RefreshCw', 13), `v${appVersion} (${appVersionCode || 8564})`)
+          h('button', { type: 'button', style: ghostBtnStyle, onClick: () => checkForAppUpdate(true) }, ic('RefreshCw', 13), `v${appVersion} (${appVersionCode || 8567})`)
         ),
         h('div', { className: 'omni-hairline-row', style: { justifyContent: 'space-between', padding: '14px 0' } },
           h('span', { style: { fontSize: 13.5, fontWeight: 500, color: '#F5F5F5' } }, 'Notifications & Completion Alerts'),
@@ -1401,8 +1415,8 @@
             id: 'system',
             icon: 'Settings',
             title: 'Hardware, Telemetry & System',
-            sub: `v${appVersion} (Build ${appVersionCode || 8566}) · WakeLock ${deviceWakeLock ? 'On' : 'Off'}`,
-            keywords: 'wakelock keep awake live logs telemetry server debugging update apk force clear cache notifications battery unrestricted pwa install reset shortcuts'
+            sub: `v${appVersion} (Build ${appVersionCode || 8567}) · WakeLock ${deviceWakeLock ? 'On' : 'Off'}`,
+            keywords: 'wakelock keep awake live logs logcat adb telemetry server debugging update apk force clear cache notifications battery unrestricted pwa install reset shortcuts'
           }
         ]
       }
@@ -1415,7 +1429,7 @@
       h('div', { className: 'omni-page-hd' },
         h('div', { style: { minWidth: 0 } },
           h('h1', { className: 'omni-page-title' }, 'Settings'),
-          h('div', { className: 'omni-page-sub' }, `v${appVersion} (Build ${appVersionCode || 8566}) · ${amoledMode ? 'AMOLED Pitch Black' : 'Elevated Dark'}`)
+          h('div', { className: 'omni-page-sub' }, `v${appVersion} (Build ${appVersionCode || 8567}) · ${amoledMode ? 'AMOLED Pitch Black' : 'Elevated Dark'}`)
         ),
         h('div', { className: 'omni-header-actions' },
           h('button', {

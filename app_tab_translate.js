@@ -89,6 +89,7 @@
       customInstructions = '',
       setCustomInstructions = function () {},
       instructionsRef = { current: null },
+      terminology = '',
       setTerminology = function () {},
       savedTranslationSession = null,
       isTranslationPaused = false,
@@ -502,7 +503,10 @@
       glossaryCardOpen && h('div', { style: { padding: '12px 16px', borderBottom: '1px solid var(--omni-hairline)' } },
         h('div', { className: 'omni-section-label-row', style: { marginTop: 0, paddingLeft: 0, paddingRight: 0 } },
           h('span', { className: 'omni-section-label' }, `Glossary & Profiles (${glossaryTermCount} terms)`),
-          h('button', { type: 'button', className: 'omni-soft-tab', style: { padding: '3px 9px', fontSize: 11 }, onClick: () => setGlossaryCardOpen(false) }, 'Done')
+          h('div', { style: { display: 'flex', gap: 6, alignItems: 'center' } },
+            h('button', { type: 'button', className: 'omni-soft-tab', style: { padding: '3px 9px', fontSize: 11, color: 'var(--omni-accent)' }, onClick: () => setGlossaryEditorOpen(true) }, 'Expand Full Screen'),
+            h('button', { type: 'button', className: 'omni-soft-tab', style: { padding: '3px 9px', fontSize: 11 }, onClick: () => setGlossaryCardOpen(false) }, 'Done')
+          )
         ),
         h('div', { className: 'omni-soft-tabs', style: { paddingLeft: 0, paddingRight: 0, paddingBottom: 8 } },
           ['ri', 'lotm', 'cote', 'xianxia'].map(p => h('button', {
@@ -513,12 +517,38 @@
             onClick: () => applyGlossaryPreset(p)
           }, `${p.toUpperCase()} Preset`))
         ),
-        h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 } },
-          h('button', { type: 'button', className: 'omni-soft-tab active', disabled, onClick: () => setGlossaryEditorOpen(true) }, 'Full Editor'),
+        h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10, alignItems: 'center' } },
+          h('button', {
+            type: 'button',
+            className: 'omni-flat-cta',
+            style: { flex: 'none', height: 34, padding: '0 14px', fontSize: 12 },
+            onClick: () => setGlossaryEditorOpen(true)
+          }, ic('Maximize2', 12), `Open Full Glossary (${glossaryTermCount} terms)`),
           h('button', { type: 'button', className: 'omni-soft-tab', disabled, onClick: handleOpenAutoGlossary }, 'AI Auto-Extract'),
           h('button', { type: 'button', className: 'omni-soft-tab', disabled: disabled || isAuditingConsistency, onClick: handleRunConsistencyCheck }, isAuditingConsistency ? 'Auditing...' : 'Verify Names'),
           h('button', { type: 'button', className: 'omni-soft-tab', style: { color: '#F87171' }, disabled, onClick: () => { setTerminology(''); localStorage.removeItem('terminology'); setActiveGlossaryId(null); localStorage.removeItem('activeGlossaryId'); toast('Glossary cleared.', 'info'); } }, 'Clear')
         ),
+        h('textarea', {
+          value: terminology || '',
+          disabled,
+          onChange: e => { setTerminology(e.target.value); localStorage.setItem('terminology', e.target.value); },
+          placeholder: 'Active glossary terms appear here (one per line)...',
+          style: {
+            width: '100%',
+            height: 112,
+            background: 'var(--omni-input)',
+            border: 'none',
+            boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.06)',
+            borderRadius: 12,
+            padding: 10,
+            color: 'var(--omni-text)',
+            fontFamily: "'IBM Plex Mono', monospace",
+            fontSize: 12,
+            lineHeight: 1.5,
+            outline: 'none',
+            marginBottom: 8
+          }
+        }),
         h('div', { className: 'omni-hairline-row', style: { minHeight: 44, padding: '6px 0', cursor: 'default' } },
           h('span', { style: { fontSize: 12.5, color: 'var(--omni-text)' } }, 'Smart Glossary Filter'),
           h('button', { type: 'button', className: `switch ${smartGlossary ? 'on' : ''}`, onClick: () => { if (!disabled) { setSmartGlossary(!smartGlossary); localStorage.setItem('smartGlossary', !smartGlossary); } } })

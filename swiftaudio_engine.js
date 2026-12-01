@@ -68,12 +68,14 @@
         throw new Error('Failed to fetch from SwiftAudiobooks. Please check your internet connection.');
     }
 
+    const AUDIO_HOST_REGEX = /swiftaudiobooks\.com|ipaudio7\.com|goldenaudiobooks\.com|bigaudiobooks\.com|findaudiobook\.com|archive\.org\/details\/|librivox\.org/i;
+    const isBrokenAudioHost = (u) => /ipaudio7\.com/i.test(String(u || ''));
+
     // ══════════════════════════════════════════════════════════════════
-    // 1. SCRAPER & SEARCH
+    // 1. MULTI-SOURCE AUDIOBOOK SCRAPER & SEARCH
     // ══════════════════════════════════════════════════════════════════
     const SwiftAudioScraper = {
-        search: async function(query) {
-            if (!query || !query.trim()) return [];
+        _searchSwiftAudio: async function(query) {
             const cleanQuery = query.trim();
             const searchUrl = `https://swiftaudiobooks.com/?s=${encodeURIComponent(cleanQuery)}`;
             const html = await fetchHtml(searchUrl);
@@ -91,22 +93,12 @@
                 const title = stripHtml(linkMatch[2]);
                 const imgMatch = art.match(/<img\s+[^>]*src=["']([^"']+)["']/i);
                 const cover = imgMatch ? imgMatch[1] : '';
-
                 const metaAuthorMatch = art.match(/<strong>by<\/strong>\s*([^<]+)/i) || art.match(/class=["']book-card__author["'][^>]*>([\s\S]*?)<\//i);
-                const author = metaAuthorMatch ? stripHtml(metaAuthorMatch[1]) : 'Unknown Author';
-
+                const author = metaAuthorMatch ? stripHtml(metaAuthorMatch[1]) : 'SwiftAudio Author';
                 const durationMatch = art.match(/<span>(\d{1,2}:\d{2}:\d{2})<\/span>/i);
                 const duration = durationMatch ? durationMatch[1] : '';
-
                 const excerptMatch = art.match(/<p[^>]*class=["'][^"']*book-card__excerpt[^"']*["'][^>]*>([\s\S]*?)<\/p>/i);
                 const excerpt = excerptMatch ? stripHtml(excerptMatch[1]) : '';
-
-                const tags = [];
-                const tagRegex = /<a[^>]*class=["'][^"']*book-card__tag[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi;
-                let tagMatch;
-                while ((tagMatch = tagRegex.exec(art)) !== null) {
-                    tags.push(stripHtml(tagMatch[1]));
-                }
 
                 results.push({
                     url,
@@ -115,17 +107,226 @@
                     duration,
                     cover,
                     excerpt,
-                    tags,
+                    source: 'SwiftAudiobooks',
+                    category: 'swiftaudio',
+                    hasBrokenHost: isBrokenAudioHost(cover),
                     isAudiobook: true
                 });
             }
-
             return results;
+        },
+
+        _searchWpAudioSite: async function(baseUrl, sourceName, query) {
+            const searchUrl = `${baseUrl}/?s=${encodeURIComponent(query.trim())}`;
+            const html = await fetchHtml(searchUrl);
+            const results = [];
+            const seen = new Set();
+            const artRegex = /<article[^>]*>([\s\S]*?)<\/article>/gi;
+            let match;
+            while ((match = artRegex.exec(html)) !== null) {
+                const art = match[1];
+                const linkMatch = art.match(/<h[23][^>]*class=["'][^"']*(?:title-post|entry-title|post-title)[^"']*["'][^>]*>\s*<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/i)
+                    || art.match(/<a[^>]+href=["']([^"']+)["'][^>]*title=["']([^"']+)["']/i);
+                if (!linkMatch) continue;
+                const url = linkMatch[1].startsWith('http') ? linkMatch[1] : new URL(linkMatch[1], baseUrl).href;
+                if (seen.has(url)) continue;
+                seen.add(url);
+                let rawTitle = stripHtml(linkMatch[2]).replace(/\s+Audiobook(?:\s+Online)?$/i, '').trim();
+                let author = sourceName;
+                const dashParts = rawTitle.split(/\s+[–—-]\s+/);
+                let title = rawTitle;
+                if (dashParts.length >= 2 && dashParts[0].length <= 42) {
+                    author = dashParts[0].trim();
+                    title = dashParts.slice(1).join(' - ').trim();
+                } else {
+                    const byM = rawTitle.match(/^(.+?)\s+by\s+(.+)$/i);
+                    if (byM) {
+                        title = byM[1].trim();
+                        author = byM[2].trim();
+                    }
+                }
+                const imgs = [...art.matchAll(/<img[^>]+(?:data-src|src)=["'](https?:\/\/[^"']+)["']/gi)].map(m => m[1]);
+                const cover = imgs.find(u => !/logo|icon|avatar|gravatar|favicon|histats|1x1/i.test(u)) || '';
+                results.push({
+                    url,
+                    title,
+                    author,
+                    duration: '',
+                    cover,
+                    source: sourceName,
+                    category: 'modern',
+                    isAudiobook: true
+                });
+            }
+            return results;
+        },
+
+        _searchLibriVox: async function(query) {
+            const cleanQ = query.trim();
+            let raw = await fetchHtml(`https://librivox.org/api/feed/audiobooks/?title=${encodeURIComponent('^' + cleanQ)}&extended=1&format=json`);
+            let json = JSON.parse(raw);
+            let books = Array.isArray(json?.books) ? json.books : [];
+            if (books.length === 0) {
+                raw = await fetchHtml(`https://librivox.org/api/feed/audiobooks/?title=${encodeURIComponent(cleanQ)}&extended=1&format=json`);
+                json = JSON.parse(raw);
+                books = Array.isArray(json?.books) ? json.books : [];
+            }
+            return books.slice(0, 10).map((b) => {
+                const iaM = String(b.url_iarchive || '').match(/archive\.org\/details\/([^/?#]+)/i);
+                const iaId = iaM ? iaM[1] : '';
+                const cover = iaId ? `https://archive.org/services/img/${iaId}` : '';
+                const author = Array.isArray(b.authors)
+                    ? b.authors.map(a => [a.first_name, a.last_name].filter(Boolean).join(' ')).filter(Boolean).join(', ')
+                    : 'LibriVox';
+                const tracks = Array.isArray(b.sections) ? b.sections.filter(s => s && s.listen_url).map((s, idx) => ({
+                    index: idx + 1,
+                    title: stripHtml(s.title || `Chapter ${idx + 1}`),
+                    src: s.listen_url,
+                    duration: s.playtime ? `${Math.floor(Number(s.playtime) / 60)}:${String(Math.floor(Number(s.playtime) % 60)).padStart(2, '0')}` : ''
+                })) : [];
+                return {
+                    url: b.url_iarchive || b.url_librivox || `https://librivox.org/book/${b.id}`,
+                    title: stripHtml(b.title || 'Audiobook'),
+                    author: author || 'LibriVox',
+                    duration: b.totaltime || '',
+                    cover,
+                    tracks,
+                    totalTracks: tracks.length,
+                    source: 'LibriVox',
+                    category: 'classics',
+                    isAudiobook: true
+                };
+            }).filter(b => b.tracks.length > 0 || b.url);
+        },
+
+        _searchInternetArchive: async function(query) {
+            const cleanQ = query.trim().replace(/[()"]/g, ' ');
+            const apiUrl = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(`mediatype:audio AND collection:librivoxaudio AND title:(${cleanQ})`)}&fl[]=identifier,title,creator&rows=10&output=json`;
+            const raw = await fetchHtml(apiUrl);
+            const json = JSON.parse(raw);
+            const docs = json?.response?.docs || [];
+            return docs.filter(d => d && d.identifier).map((d) => ({
+                url: `https://archive.org/details/${d.identifier}`,
+                title: stripHtml(d.title || d.identifier),
+                author: Array.isArray(d.creator) ? d.creator.join(', ') : (d.creator || 'Internet Archive'),
+                duration: '',
+                cover: `https://archive.org/services/img/${d.identifier}`,
+                source: 'Internet Archive',
+                category: 'classics',
+                isAudiobook: true
+            }));
+        },
+
+        search: async function(query, sourceFilter = 'all') {
+            if (!query || !query.trim()) return [];
+            const cleanQ = query.trim();
+            const filt = String(sourceFilter || 'all').toLowerCase();
+            const withLimit = (p, ms = 8500) => Promise.race([
+                p.catch(() => []),
+                new Promise(resolve => setTimeout(() => resolve([]), ms))
+            ]);
+            const tasks = [];
+            if (filt === 'all' || filt === 'modern') {
+                tasks.push(withLimit(this._searchWpAudioSite('https://goldenaudiobooks.com', 'GoldenAudiobooks', cleanQ)));
+                tasks.push(withLimit(this._searchWpAudioSite('https://bigaudiobooks.com', 'BigAudiobooks', cleanQ)));
+                tasks.push(withLimit(this._searchWpAudioSite('https://findaudiobook.com', 'FindAudiobook', cleanQ)));
+            }
+            if (filt === 'all' || filt === 'classics') {
+                tasks.push(withLimit(this._searchLibriVox(cleanQ)));
+                tasks.push(withLimit(this._searchInternetArchive(cleanQ)));
+            }
+            if (filt === 'all' || filt === 'swiftaudio') {
+                tasks.push(withLimit(this._searchSwiftAudio(cleanQ), 6000));
+            }
+            const settled = await Promise.allSettled(tasks);
+            const seen = new Set();
+            const merged = [];
+            for (const s of settled) {
+                if (s.status !== 'fulfilled' || !Array.isArray(s.value)) continue;
+                for (const item of s.value) {
+                    const key = (item.url || '').replace(/\/$/, '').toLowerCase();
+                    if (!key || seen.has(key)) continue;
+                    seen.add(key);
+                    merged.push(item);
+                }
+            }
+            const qLower = cleanQ.toLowerCase();
+            merged.sort((a, b) => {
+                const aBroken = a.hasBrokenHost || isBrokenAudioHost(a.cover) ? 1 : 0;
+                const bBroken = b.hasBrokenHost || isBrokenAudioHost(b.cover) ? 1 : 0;
+                if (aBroken !== bBroken) return aBroken - bBroken;
+                const at = (a.title || '').toLowerCase();
+                const bt = (b.title || '').toLowerCase();
+                const aMatch = at === qLower ? 3 : (at.startsWith(qLower) ? 2 : (at.includes(qLower) ? 1 : 0));
+                const bMatch = bt === qLower ? 3 : (bt.startsWith(qLower) ? 2 : (bt.includes(qLower) ? 1 : 0));
+                if (bMatch !== aMatch) return bMatch - aMatch;
+                return (b.cover ? 1 : 0) - (a.cover ? 1 : 0);
+            });
+            return merged;
+        },
+
+        _getWpBookDetails: async function(cleanUrl, sourceName) {
+            const html = await fetchHtml(cleanUrl);
+            const origin = new URL(cleanUrl).origin;
+            const h1Match = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i) || html.match(/<title>([\s\S]*?)<\/title>/i);
+            let title = h1Match ? stripHtml(h1Match[1]).replace(/\s+Audiobook(?:\s+Online)?$/i, '').trim() : 'Audiobook';
+            const ogImg = html.match(/<meta[^>]*property=["']og:image["'][^>]*content=["']([^"']+)["']/i);
+            const cover = ogImg ? ogImg[1] : '';
+            const tracks = [];
+            const seenSrc = new Set();
+            const collectFromHtml = (pageHtml) => {
+                const mp3Matches = pageHtml.matchAll(/(?:<(?:source|audio)[^>]+src=["']([^"']+\.(?:mp3|m4a|m4b)[^"']*)["']|<a[^>]+href=["']([^"']+\.(?:mp3|m4a|m4b)[^"']*)["'])/gi);
+                for (const m of mp3Matches) {
+                    const rawSrc = m[1] || m[2];
+                    if (!rawSrc || seenSrc.has(rawSrc)) continue;
+                    seenSrc.add(rawSrc);
+                    const fileLabel = decodeURIComponent(rawSrc.split('/').pop().split('?')[0] || '').replace(/\.[^.]+$/, '');
+                    tracks.push({ index: tracks.length + 1, title: fileLabel || `Part ${tracks.length + 1}`, src: rawSrc, duration: '' });
+                }
+            };
+            collectFromHtml(html);
+            // Multi-part pagination links on WordPress audiobook pages (/2/, /3/, ...)
+            const pageHrefs = [...new Set([...html.matchAll(/<a[^>]+href=["']([^"']+)["'][^>]*>\s*\d+\s*<\/a>/gi)]
+                .map(m => m[1].startsWith('http') ? m[1] : new URL(m[1], origin).href)
+                .filter(u => u.startsWith(cleanUrl.replace(/\/$/, '')) && u !== cleanUrl))].slice(0, 9);
+            for (const pUrl of pageHrefs) {
+                try {
+                    const pHtml = await fetchHtml(pUrl);
+                    collectFromHtml(pHtml);
+                } catch (_) {}
+            }
+            if (tracks.length === 0) throw new Error(`No audio tracks found on this ${sourceName} page.`);
+            return { url: cleanUrl, title, author: sourceName, cover, tracks, totalTracks: tracks.length, source: sourceName, isAudiobook: true };
+        },
+
+        _getInternetArchiveDetails: async function(cleanUrl) {
+            const m = cleanUrl.match(/archive\.org\/(?:details|download)\/([^/?#]+)/i);
+            const id = m ? m[1] : '';
+            if (!id) throw new Error('Invalid Internet Archive audiobook URL');
+            const raw = await fetchHtml(`https://archive.org/metadata/${id}`);
+            const json = JSON.parse(raw);
+            const metaTitle = stripHtml(json?.metadata?.title || id);
+            const metaCreator = Array.isArray(json?.metadata?.creator) ? json.metadata.creator.join(', ') : (json?.metadata?.creator || 'Internet Archive');
+            const allMp3 = (json?.files || []).filter(f => f && /\.mp3$/i.test(f.name) && f.source === 'original');
+            const chosen = allMp3.length > 0 ? allMp3 : (json?.files || []).filter(f => f && /\.mp3$/i.test(f.name) && !/_64kb\.mp3$/i.test(f.name));
+            chosen.sort((a, b) => String(a.track || a.name).localeCompare(String(b.track || b.name), undefined, { numeric: true }));
+            const tracks = chosen.map((f, i) => ({
+                index: i + 1,
+                title: stripHtml(f.title || f.name.replace(/\.mp3$/i, '')),
+                src: `https://archive.org/download/${id}/${encodeURIComponent(f.name).replace(/%2F/g, '/')}`,
+                duration: f.length ? String(f.length) : ''
+            }));
+            if (tracks.length === 0) throw new Error('No MP3 tracks found on this Internet Archive release.');
+            return { url: cleanUrl, title: metaTitle, author: metaCreator, cover: `https://archive.org/services/img/${id}`, tracks, totalTracks: tracks.length, source: 'Internet Archive', isAudiobook: true };
         },
 
         getBookDetails: async function(url) {
             if (!url || !url.trim()) throw new Error('Invalid audiobook URL');
             const cleanUrl = url.trim();
+            if (/goldenaudiobooks\.com/i.test(cleanUrl)) return await this._getWpBookDetails(cleanUrl, 'GoldenAudiobooks');
+            if (/bigaudiobooks\.com/i.test(cleanUrl)) return await this._getWpBookDetails(cleanUrl, 'BigAudiobooks');
+            if (/findaudiobook\.com/i.test(cleanUrl)) return await this._getWpBookDetails(cleanUrl, 'FindAudiobook');
+            if (/archive\.org\/(?:details|download)\//i.test(cleanUrl)) return await this._getInternetArchiveDetails(cleanUrl);
             const html = await fetchHtml(cleanUrl);
 
             // Title & Author
@@ -194,6 +395,7 @@
                 cover,
                 tracks,
                 totalTracks: tracks.length,
+                source: 'SwiftAudiobooks',
                 isAudiobook: true
             };
         }
@@ -368,8 +570,11 @@
             el.addEventListener('error', () => {
                 if (el !== this.audioEl) return;
                 const err = el.error;
-                let errMsg = 'Audio stream error';
-                if (err) {
+                const trackSrc = this.currentBook?.tracks?.[this.currentTrackIndex]?.src || el.currentSrc || el.src || '';
+                let errMsg = isBrokenAudioHost(trackSrc)
+                    ? 'This audiobook server is currently unavailable (expired security certificate). Try GoldenAudiobooks, BigAudiobooks, or LibriVox instead.'
+                    : 'Audio stream error';
+                if (!isBrokenAudioHost(trackSrc) && err) {
                     switch (err.code) {
                         case MediaError.MEDIA_ERR_ABORTED: errMsg = 'Playback aborted by user'; break;
                         case MediaError.MEDIA_ERR_NETWORK: errMsg = 'Network error downloading audio stream'; break;
@@ -1242,8 +1447,8 @@
 
             callbacks.onStart?.();
             try {
-                const isBookUrl = /^https?:\/\/(?:www\.)?(?:swiftaudiobooks\.com|ipaudio7\.com)\/[a-z0-9-]+/i.test(target) &&
-                    !/https?:\/\/(?:www\.)?swiftaudiobooks\.com\/?$/i.test(target) &&
+                const isBookUrl = AUDIO_HOST_REGEX.test(target) &&
+                    !/^https?:\/\/(?:www\.)?(?:swiftaudiobooks|goldenaudiobooks|bigaudiobooks|findaudiobook)\.com\/?$/i.test(target) &&
                     !target.includes('/?s=');
 
                 if (isBookUrl) {

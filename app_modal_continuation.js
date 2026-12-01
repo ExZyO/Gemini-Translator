@@ -618,12 +618,18 @@
             }
           },
             h('div', { style: { flex: 1, minWidth: 0 } },
-              h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2 } },
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2, flexWrap: 'wrap' } },
                 h('span', { style: { fontSize: 13, fontWeight: 700, color: 'var(--paper)' } },
-                  ongoingEpubModal.selectedSource?.source || (() => {
+                  ongoingEpubModal.selectedSource?.source || ongoingEpubModal.source || (() => {
                     try { return new URL(ongoingEpubModal.sourceUrl).hostname.replace(/^www\./, ''); } catch(e) { return 'Online Source'; }
                   })()
                 ),
+                (() => {
+                  try {
+                    const host = new URL(ongoingEpubModal.sourceUrl).hostname.replace(/^www\./, '');
+                    return h('span', { style: { fontSize: 11, color: 'var(--p-accent, var(--omni-accent))' } }, `· ${host}`);
+                  } catch (_) { return null; }
+                })(),
                 ongoingEpubModal.totalOnlineCount > 0 && h('span', { style: { fontSize: 11.5, color: '#10b981', fontWeight: 600 } },
                   `(${ongoingEpubModal.totalOnlineCount} total chapters)`
                 )
@@ -807,9 +813,12 @@
                 }
               },
                 ongoingEpubModal.continuationSources.slice(0, 16).map((srcItem, sIdx) => {
-                  const isSelected = ongoingEpubModal.sourceUrl === (srcItem.url || srcItem.path);
+                  const srcUrlStr = srcItem.url || srcItem.path || '';
+                  let srcHost = '';
+                  try { srcHost = srcUrlStr ? new URL(srcUrlStr).hostname.replace(/^www\./, '') : ''; } catch (_) {}
+                  const isSelected = ongoingEpubModal.sourceUrl === srcUrlStr;
                   return h('div', {
-                    key: srcItem.url || srcItem.id || sIdx,
+                    key: srcUrlStr || srcItem.id || sIdx,
                     style: {
                       display: 'flex',
                       alignItems: 'center',
@@ -840,8 +849,9 @@
                       }
                     }, isSelected ? ic('Check', 14) : (srcItem.source ? srcItem.source.slice(0, 2).toUpperCase() : ic('Globe', 14))),
                     h('div', { style: { flex: 1, minWidth: 0 } },
-                      h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
+                      h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
                         h('span', { style: { fontWeight: 700, fontSize: 13.5, color: 'var(--paper)' } }, srcItem.source || 'Source'),
+                        srcHost && h('span', { style: { fontSize: 11, color: 'var(--p-accent, var(--omni-accent))' } }, `· ${srcHost}`),
                         srcItem.chapters && h('span', { style: { fontSize: 11, color: 'var(--slate)' } }, `(${srcItem.chapters} chs)`),
                         isSelected && h('span', { style: { fontSize: 11, color: 'var(--iris)', fontWeight: 600 } }, '• Current')
                       ),

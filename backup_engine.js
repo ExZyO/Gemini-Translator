@@ -268,15 +268,16 @@
         'activeTab', 'studioSubTab', 'inputBoxHeight', 'outputBoxHeight', 'instructionsBoxHeight',
         'glossaryBoxHeight', 'glossaryCardOpen', 'showLiveLogs',
         // OmniTrack Visual Theme, Layouts & Custom Artwork Map
-        'omni_theme_id', 'omni_amoled_canvas', 'omni_nav_glow', 'omni_custom_hex_1', 'omni_custom_hex_2',
+        'omni_theme_id', 'omni_amoled_canvas', 'omni_nav_glow', 'omni_navbar_style', 'omni_custom_hex_1', 'omni_custom_hex_2',
         'omni_library_layout', 'omni_details_header', 'omni_discover_layout',
         'omni_hero_blur', 'omni_glass_sheen', 'omni_poster_radius',
         'omni_hero_autoscroll', 'omni_hero_interval', 'omni_fallback_waterfall', 'gemini_novel_artwork_map',
         // Cloud & Sync
         'cloudProvider', 'webdavUrl', 'webdavUser', 'webdavPath', 'webdavAutoSync', 'webdavLastSync',
         'gdrive_client_id', 'gdrive_folder_mode', 'gdrive_auto_sync', 'gdrive_last_sync',
-        // Telemetry
-        'telemetry_enabled', 'telemetry_verbose', 'telemetry_server_url'
+        // Telemetry & Diagnostics
+        'telemetry_enabled', 'telemetry_verbose', 'telemetry_server_url',
+        'gemini_adb_logging', 'gemini_live_logcat', 'gemini_live_logcat_autorefresh'
       ];
 
       // Add dynamic plugin and app storage keys from localStorage

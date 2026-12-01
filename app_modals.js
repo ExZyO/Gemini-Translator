@@ -19,77 +19,380 @@
   const ic = (name, size = 18, cls = 'shrink-0') => (typeof window.ic === 'function' ? window.ic(name, size, cls) : null);
 
   // ─────────────────────────────────────────────────────────────────────────
-  // 1. DIAGNOSTICS & TELEMETRY LOGS MODAL
+  // 1. DIAGNOSTICS & LIVE LOGCAT MODAL (OmniTrack Parity)
   // ─────────────────────────────────────────────────────────────────────────
   function DiagnosticsLogsModal(props) {
     const { isOpen, onClose, liveLogs, copyLogsWithReport } = props;
+    const R = (typeof React !== 'undefined' ? React : (typeof window !== 'undefined' ? window.React : null));
+    const useStateHook = R?.useState || ((v) => [typeof v === 'function' ? v() : v, () => {}]);
+    const useEffectHook = R?.useEffect || (() => {});
+    const useMemoHook = R?.useMemo || ((fn) => fn());
+
+    const initCfg = (typeof window !== 'undefined' && window.getAdbLogConfig)
+      ? window.getAdbLogConfig()
+      : { adbLogging: true, liveLogcat: false, autoRefresh: false };
+
+    const [activeTab, setActiveTab] = useStateHook('logcat'); // 'logcat' | 'events'
+    const [searchQuery, setSearchQuery] = useStateHook('');
+    const [levelFilter, setLevelFilter] = useStateHook('ALL'); // ALL | E | W | I | D
+    const [logcatLines, setLogcatLines] = useStateHook([]);
+    const [logcatPid, setLogcatPid] = useStateHook(0);
+    const [isNativeSupported, setIsNativeSupported] = useStateHook(true);
+    const [isRefreshing, setIsRefreshing] = useStateHook(false);
+    const [adbMirrorEnabled, setAdbMirrorEnabled] = useStateHook(Boolean(initCfg.adbLogging));
+    const [liveLogcatEnabled, setLiveLogcatEnabled] = useStateHook(Boolean(initCfg.liveLogcat));
+    const [autoRefresh, setAutoRefresh] = useStateHook(Boolean(initCfg.autoRefresh));
+
+    const fetchLogcatSnapshot = async () => {
+      if (typeof window === 'undefined' || !window.NativeBridge?.readProcessLogcat) {
+        setIsNativeSupported(false);
+        return;
+      }
+      setIsRefreshing(true);
+      try {
+        const res = await window.NativeBridge.readProcessLogcat(1500);
+        if (res && res.unsupported) {
+          setIsNativeSupported(false);
+          setLogcatLines([]);
+        } else {
+          setIsNativeSupported(true);
+          setLogcatPid(Number(res?.pid || 0));
+          setLogcatLines(Array.isArray(res?.lines) ? res.lines : []);
+        }
+      } catch (_) {
+      } finally {
+        setIsRefreshing(false);
+      }
+    };
+
+    useEffectHook(() => {
+      if (!isOpen) return undefined;
+      if (typeof window !== 'undefined' && window.OmniBackStack?.push) {
+        return window.OmniBackStack.push('diagnostics-logs-modal', () => {
+          if (typeof onClose === 'function') onClose();
+          return true;
+        });
+      }
+      return undefined;
+    }, [isOpen, onClose]);
+
+    useEffectHook(() => {
+      if (!isOpen) return;
+      if (typeof window !== 'undefined' && window.getAdbLogConfig) {
+        const c = window.getAdbLogConfig();
+        setAdbMirrorEnabled(Boolean(c.adbLogging));
+        setLiveLogcatEnabled(Boolean(c.liveLogcat));
+        setAutoRefresh(Boolean(c.autoRefresh));
+        if (activeTab === 'logcat' && c.liveLogcat) {
+          fetchLogcatSnapshot();
+        }
+      }
+    }, [isOpen]);
+
+    useEffectHook(() => {
+      if (!isOpen || activeTab !== 'logcat') return;
+      if (liveLogcatEnabled) fetchLogcatSnapshot();
+      else setLogcatLines([]);
+    }, [isOpen, activeTab, liveLogcatEnabled]);
+
+    useEffectHook(() => {
+      if (!isOpen || activeTab !== 'logcat' || !liveLogcatEnabled || !autoRefresh) return undefined;
+      const timer = setInterval(() => {
+        fetchLogcatSnapshot();
+      }, 2000);
+      return () => clearInterval(timer);
+    }, [isOpen, activeTab, liveLogcatEnabled, autoRefresh]);
+
+    const filteredLogcat = useMemoHook(() => {
+      const q = searchQuery.trim().toLowerCase();
+      return (logcatLines || []).filter(entry => {
+        const lvl = String(entry?.level || 'D').toUpperCase();
+        const lvlOk = levelFilter === 'ALL' ? true
+          : (levelFilter === 'E' ? (lvl === 'E' || lvl === 'F' || lvl === 'A')
+          : (levelFilter === 'W' ? lvl === 'W'
+          : (levelFilter === 'I' ? lvl === 'I'
+          : (lvl === 'D' || lvl === 'V'))));
+        if (!lvlOk) return false;
+        if (!q) return true;
+        return String(entry?.tag || '').toLowerCase().includes(q) || String(entry?.message || '').toLowerCase().includes(q);
+      });
+    }, [logcatLines, searchQuery, levelFilter]);
+
+    const filteredEvents = useMemoHook(() => {
+      const q = searchQuery.trim().toLowerCase();
+      return (liveLogs || []).filter(entry => {
+        const lvl = String(entry?.level || 'info').toLowerCase();
+        const lvlOk = levelFilter === 'ALL' ? true
+          : (levelFilter === 'E' ? lvl === 'error'
+          : (levelFilter === 'W' ? lvl === 'warn'
+          : (levelFilter === 'I' ? lvl === 'info'
+          : lvl === 'debug')));
+        if (!lvlOk) return false;
+        if (!q) return true;
+        return String(entry?.tag || '').toLowerCase().includes(q) || String(entry?.message || '').toLowerCase().includes(q);
+      });
+    }, [liveLogs, searchQuery, levelFilter]);
+
     if (!isOpen) return null;
     const h = getH();
     const toast = getToast();
 
-    return h('div', { className: 'gloss-overlay', style: { zIndex: 10045 } },
-      h('div', { className: 'gloss-box', style: { maxWidth: 700, height: '85dvh', display: 'flex', flexDirection: 'column', background: 'var(--p-surface)', border: 'none', borderRadius: 20 } },
-        h('div', { className: 'gloss-head', style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } },
-          h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 14, color: 'var(--p-ink)' } }, ic('FileText', 16), 'Live Diagnostics & API Logs'),
-          h('div', { style: { display: 'flex', gap: 6 } },
-            h('button', { type: 'button', className: 'p-pill-btn is-primary', style: { height: 30, minHeight: 30, fontSize: 11.5, padding: '0 12px' }, onClick: copyLogsWithReport }, h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } }, ic('Copy', 13), 'Copy All')),
-            h('button', {
-              type: 'button',
-              className: 'p-pill-btn',
-              style: { height: 30, fontSize: 11.5, padding: '0 10px' },
-              title: 'Send all buffered logs to PC Agent over Wi-Fi',
-              onClick: () => {
-                const logs = window.AppLogger ? window.AppLogger.getFormattedText() : '';
-                window.sendTelemetry?.('MANUAL_DUMP', 'Manual log buffer dump requested by user', logs);
-                toast('Log buffer sent to PC Agent!', 'success');
-              }
-            }, h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } }, ic('Send', 13), 'Agent')),
-            h('button', { type: 'button', className: 'p-pill-btn', style: { height: 30, fontSize: 11.5, padding: '0 10px' }, onClick: () => { window.AppLogger?.clear(); toast('Logs cleared', 'info'); } }, h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } }, ic('Trash2', 13), 'Clear')),
-            h('button', { type: 'button', className: 'p-icon-btn', onClick: onClose, 'aria-label': 'Close', title: 'Close' }, ic('X', 16))
+    const buildExportText = () => {
+      if (activeTab === 'logcat') {
+        return filteredLogcat.map(e => e.raw || `[${e.timestamp || ''}] [${e.level || 'D'}] [${e.tag || ''}] ${e.message || ''}`).join('\n');
+      }
+      return filteredEvents.map(e => {
+        const det = e.details ? ' ' + (typeof e.details === 'object' ? JSON.stringify(e.details) : String(e.details)) : '';
+        return `[${e.time}] [${String(e.level || 'info').toUpperCase()}] [${e.tag || 'APP'}] ${e.message}${det}`;
+      }).join('\n');
+    };
+
+    const lvlColor = (lvlCharOrName) => {
+      const c = String(lvlCharOrName || 'I').toUpperCase();
+      if (c === 'E' || c === 'ERROR' || c === 'F' || c === 'A') return '#EF4444';
+      if (c === 'W' || c === 'WARN') return '#F59E0B';
+      if (c === 'I' || c === 'INFO') return 'var(--p-accent, #C7B8EA)';
+      return 'var(--p-muted, #8E95A5)';
+    };
+
+    const subtitleText = activeTab === 'logcat'
+      ? (isNativeSupported
+          ? `${filteredLogcat.length} live process logcat lines${logcatPid ? ` (PID ${logcatPid})` : ''}`
+          : 'Live Logcat captures Android system logs inside the APK')
+      : `${filteredEvents.length} app events (buffer ${window.AppLogger?.maxLogs || 600})`;
+
+    return h('div', {
+      'data-modal': 'diagnostics-logs',
+      style: {
+        position: 'fixed',
+        inset: 0,
+        zIndex: 10045,
+        background: 'var(--p-canvas, #111318)',
+        color: 'var(--p-ink, #F5F6F8)',
+        display: 'flex',
+        flexDirection: 'column',
+        padding: 'max(12px, env(safe-area-inset-top, 12px)) 16px max(14px, env(safe-area-inset-bottom, 14px))',
+        gap: 10
+      }
+    },
+      // Header
+      h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexShrink: 0 } },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 } },
+          h('button', { type: 'button', className: 'p-icon-btn', onClick: onClose, 'aria-label': 'Back', title: 'Back' }, ic('ArrowLeft', 18)),
+          h('div', { style: { minWidth: 0 } },
+            h('div', { style: { fontWeight: 750, fontSize: 17, color: 'var(--p-ink)', letterSpacing: '-0.02em' } }, 'Diagnostics & Logcat'),
+            h('div', { style: { fontSize: 11.5, color: 'var(--p-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, subtitleText)
           )
         ),
-        h('div', {
-          style: {
-            flex: 1,
-            overflowY: 'auto',
-            background: 'var(--p-input, #171A21)',
-            color: 'var(--p-ink, #F5F6F8)',
-            fontFamily: "'IBM Plex Mono', monospace",
-            fontSize: 11,
-            lineHeight: 1.5,
-            padding: 12,
-            borderRadius: 14,
-            margin: '10px 0',
-            border: 'none',
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-word'
-          }
-        },
-          (!liveLogs || liveLogs.length === 0)
-            ? h('div', { style: { color: '#64748b', textAlign: 'center', marginTop: 40 } }, 'No diagnostic events recorded yet. Run a translation to see live telemetry.')
-            : liveLogs.map((l, idx) => {
-                const color = l.level === 'warn' ? '#f59e0b' : (l.level === 'error' ? '#ef4444' : '#38bdf8');
-                let det = '';
-                if (l.details) {
-                  if (typeof l.details === 'object' && l.details.matchedTerms) {
-                    det = ` (${l.details.matchedCount || l.details.matchedTerms.length} terms matched)`;
-                  } else {
-                    const raw = typeof l.details === 'object' ? JSON.stringify(l.details) : String(l.details);
-                    det = raw.length > 180 ? ' ' + raw.slice(0, 180) + '…' : ' ' + raw;
-                  }
-                }
-                return h('div', { key: idx, style: { padding: '3px 0', borderBottom: '1px solid var(--omni-hairline, #262A36)' } },
-                  h('span', { style: { color: '#64748b' } }, `[${l.time}] `),
-                  h('span', { style: { color, fontWeight: 700 } }, `[${(l.tag || 'INFO').toUpperCase()}] `),
-                  h('span', { style: { color: '#cbd5e1' } }, l.message),
-                  det && h('span', { style: { color: '#94a3b8', fontSize: 10 } }, det)
-                );
-              })
+        h('button', { type: 'button', className: 'p-icon-btn', onClick: onClose, 'aria-label': 'Close', title: 'Close' }, ic('X', 17))
+      ),
+
+      // Underline Tabs: Live Logcat vs App Events
+      h('div', { className: 'omni-underline-tabs', style: { padding: 0, flexShrink: 0 } },
+        h('button', {
+          type: 'button',
+          className: `omni-underline-tab ${activeTab === 'logcat' ? 'active' : ''}`,
+          onClick: () => setActiveTab('logcat')
+        }, 'Live Logcat (100%)'),
+        h('button', {
+          type: 'button',
+          className: `omni-underline-tab ${activeTab === 'events' ? 'active' : ''}`,
+          onClick: () => setActiveTab('events')
+        }, 'App Events')
+      ),
+
+      // Search + Switch Row
+      h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 } },
+        h('div', { className: 'omni-search-bar', style: { flex: 1, margin: 0, height: 38 } },
+          ic('Search', 14),
+          h('input', {
+            type: 'text',
+            value: searchQuery,
+            onChange: e => setSearchQuery(e.target.value),
+            placeholder: 'Filter tag or message...'
+          }),
+          searchQuery && h('button', { type: 'button', className: 'p-icon-btn', style: { minWidth: 26, width: 26, height: 26 }, onClick: () => setSearchQuery('') }, ic('X', 12))
         ),
-        h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, color: 'var(--paper-dim)' } },
-          h('span', null, `${(liveLogs || []).length} events logged (buffer: ${window.AppLogger?.maxLogs || 250})`),
-          h('button', { type: 'button', className: 'mini-btn', onClick: onClose }, 'Done')
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 } },
+          h('span', { style: { fontSize: 11.5, fontWeight: 600, color: 'var(--p-muted)' } }, activeTab === 'logcat' ? 'Logcat' : 'ADB Log'),
+          h('button', {
+            type: 'button',
+            className: `switch ${(activeTab === 'logcat' ? liveLogcatEnabled : adbMirrorEnabled) ? 'on' : ''}`,
+            'aria-pressed': activeTab === 'logcat' ? liveLogcatEnabled : adbMirrorEnabled,
+            onClick: () => {
+              if (activeTab === 'logcat') {
+                const next = !liveLogcatEnabled;
+                setLiveLogcatEnabled(next);
+                if (!next) setAutoRefresh(false);
+                window.updateAdbLogConfig?.({ liveLogcat: next, ...(next ? {} : { autoRefresh: false }) });
+              } else {
+                const next = !adbMirrorEnabled;
+                setAdbMirrorEnabled(next);
+                window.updateAdbLogConfig?.({ adbLogging: next });
+                toast(next ? 'ADB Logcat mirroring enabled.' : 'ADB Logcat mirroring paused.', 'info');
+              }
+            }
+          })
         )
+      ),
+
+      // Level Filter Chips + Live 2s Toggle
+      h('div', { className: 'omni-soft-tabs', style: { padding: '0 0 2px', flexShrink: 0 } },
+        [['ALL', 'All'], ['E', 'Err'], ['W', 'Warn'], ['I', 'Info'], ['D', 'Debug']].map(([key, label]) =>
+          h('button', {
+            key,
+            type: 'button',
+            className: `omni-soft-tab ${levelFilter === key ? 'active' : ''}`,
+            style: { fontSize: 11.5 },
+            onClick: () => setLevelFilter(key)
+          }, label)
+        ),
+        activeTab === 'logcat' && liveLogcatEnabled && h('button', {
+          type: 'button',
+          className: `omni-soft-tab ${autoRefresh ? 'active' : ''}`,
+          style: { fontSize: 11.5, marginLeft: 'auto' },
+          onClick: () => {
+            const next = !autoRefresh;
+            setAutoRefresh(next);
+            window.updateAdbLogConfig?.({ autoRefresh: next });
+          }
+        }, 'Live 2s')
+      ),
+
+      // Action Strip: Refresh, Copy, Share .txt, Agent, Clear
+      h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', flexShrink: 0 } },
+        activeTab === 'logcat' && h('button', {
+          type: 'button',
+          className: 'p-pill-btn',
+          style: { height: 32, minHeight: 32, fontSize: 11.5, padding: '0 11px' },
+          disabled: isRefreshing,
+          onClick: fetchLogcatSnapshot
+        }, ic('RefreshCw', 12), isRefreshing ? 'Loading...' : 'Refresh'),
+        h('button', {
+          type: 'button',
+          className: 'p-pill-btn is-primary',
+          style: { height: 32, minHeight: 32, fontSize: 11.5, padding: '0 12px', fontWeight: 700 },
+          onClick: () => {
+            const txt = buildExportText();
+            if (!txt.trim()) {
+              if (activeTab === 'events' && typeof copyLogsWithReport === 'function') copyLogsWithReport();
+              else toast('No logs to copy yet.', 'info');
+              return;
+            }
+            if (activeTab === 'events' && !searchQuery && levelFilter === 'ALL' && typeof copyLogsWithReport === 'function') {
+              copyLogsWithReport();
+              return;
+            }
+            navigator.clipboard?.writeText(txt).then(() => toast('Copied logs to clipboard.', 'success')).catch(() => toast('Clipboard write failed — use Share instead.', 'warning'));
+          }
+        }, ic('Copy', 12), 'Copy'),
+        h('button', {
+          type: 'button',
+          className: 'p-pill-btn',
+          style: { height: 32, minHeight: 32, fontSize: 11.5, padding: '0 11px' },
+          onClick: async () => {
+            const txt = buildExportText();
+            if (!txt.trim()) {
+              toast('No logs to share yet.', 'info');
+              return;
+            }
+            try {
+              if (window.NativeBridge?.shareDiagnosticsFile) {
+                await window.NativeBridge.shareDiagnosticsFile(txt);
+              } else {
+                const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(blob);
+                a.download = 'gemini_diagnostics.txt';
+                a.click();
+              }
+            } catch (err) {
+              toast(err?.message || 'Could not share log file.', 'error');
+            }
+          }
+        }, ic('Share2', 12), 'Share'),
+        (typeof window !== 'undefined' && window.isTelemetryActive?.()) && h('button', {
+          type: 'button',
+          className: 'p-pill-btn',
+          style: { height: 32, minHeight: 32, fontSize: 11.5, padding: '0 11px' },
+          title: 'Send buffered events to PC Agent',
+          onClick: () => {
+            const txt = buildExportText() || (window.AppLogger?.getFormattedText() || '');
+            window.sendTelemetry?.('MANUAL_DUMP', 'Manual logcat/event dump requested by user', txt);
+            toast('Sent diagnostics to PC Agent.', 'success');
+          }
+        }, ic('Send', 12), 'Agent'),
+        h('button', {
+          type: 'button',
+          className: 'p-pill-btn',
+          style: { height: 32, minHeight: 32, fontSize: 11.5, padding: '0 11px', color: '#F87171', marginLeft: 'auto' },
+          onClick: async () => {
+            try { await window.NativeBridge?.clearProcessLogcat?.(); } catch (_) {}
+            window.AppLogger?.clear?.();
+            setLogcatLines([]);
+            toast('Cleared Logcat and event logs.', 'info');
+          }
+        }, ic('Trash2', 12), 'Clear')
+      ),
+
+      // Scrollable Monospace Viewport
+      h('div', {
+        'data-modal-scroll': 'true',
+        style: {
+          flex: 1,
+          minHeight: 0,
+          overflowY: 'auto',
+          WebkitOverflowScrolling: 'touch',
+          background: 'var(--p-input, #171A21)',
+          color: 'var(--p-ink, #F5F6F8)',
+          fontFamily: "'IBM Plex Mono', monospace",
+          fontSize: 11,
+          lineHeight: 1.5,
+          padding: 12,
+          borderRadius: 16,
+          whiteSpace: 'pre-wrap',
+          wordBreak: 'break-word'
+        }
+      },
+        activeTab === 'logcat'
+          ? (!liveLogcatEnabled
+              ? h('div', { style: { color: 'var(--p-muted)', textAlign: 'center', marginTop: 48, lineHeight: 1.6 } },
+                  'Live Logcat viewer is off — toggle the Logcat switch above to inspect Android system & native bridge logs in real time.')
+              : (!isNativeSupported
+                  ? h('div', { style: { color: 'var(--p-muted)', textAlign: 'center', marginTop: 48, lineHeight: 1.6 } },
+                      'Live Logcat reads native Android process logs when running inside the Android APK. Switch to App Events above to inspect in-app telemetry here.')
+                  : (filteredLogcat.length === 0
+                      ? h('div', { style: { color: 'var(--p-muted)', textAlign: 'center', marginTop: 48 } },
+                          isRefreshing ? 'Reading Android process logcat...' : 'No process logcat lines match current filters.')
+                      : filteredLogcat.map((entry, idx) =>
+                          h('div', { key: idx, style: { padding: '4px 0', borderBottom: '1px solid rgba(255,255,255,0.04)' } },
+                            entry.timestamp && h('span', { style: { color: 'var(--p-muted)' } }, `${entry.timestamp} `),
+                            h('span', { style: { color: lvlColor(entry.level), fontWeight: 700 } }, `${entry.level || 'D'}/${entry.tag || 'System'} `),
+                            h('span', { style: { color: 'var(--p-ink)' } }, entry.message || entry.raw || '')
+                          )
+                        ))))
+          : (filteredEvents.length === 0
+              ? h('div', { style: { color: 'var(--p-muted)', textAlign: 'center', marginTop: 48 } },
+                  (liveLogs || []).length === 0
+                    ? 'No diagnostic events recorded yet. Run a translation or web crawl to inspect live events.'
+                    : 'No events match current filter.')
+              : filteredEvents.map((l, idx) => {
+                  let det = '';
+                  if (l.details) {
+                    if (typeof l.details === 'object' && l.details.matchedTerms) {
+                      det = ` (${l.details.matchedCount || l.details.matchedTerms.length} terms matched)`;
+                    } else {
+                      const raw = typeof l.details === 'object' ? JSON.stringify(l.details) : String(l.details);
+                      det = raw.length > 220 ? ' ' + raw.slice(0, 220) + '...' : ' ' + raw;
+                    }
+                  }
+                  return h('div', { key: idx, style: { padding: '4px 0', borderBottom: '1px solid rgba(255,255,255,0.04)' } },
+                    h('span', { style: { color: 'var(--p-muted)' } }, `[${l.time}] `),
+                    h('span', { style: { color: lvlColor(l.level), fontWeight: 700 } }, `[${(l.tag || 'INFO').toUpperCase()}] `),
+                    h('span', { style: { color: 'var(--p-ink)' } }, l.message),
+                    det && h('span', { style: { color: 'var(--p-muted)', fontSize: 10.5 } }, det)
+                  );
+                }))
       )
     );
   }
@@ -159,105 +462,159 @@
       handleAiOptimizeGlossary, isOptimizingGlossary, importGlossaryFile,
       exportGlossaryTxt, smartGlossary, setSmartGlossary
     } = props;
+    const useEffectHook = (typeof React !== 'undefined' && React.useEffect) || (typeof window !== 'undefined' && window.React?.useEffect);
+    if (useEffectHook) {
+      useEffectHook(() => {
+        if (!isOpen) return undefined;
+        if (typeof window !== 'undefined' && window.OmniBackStack && typeof window.OmniBackStack.push === 'function') {
+          return window.OmniBackStack.push('glossary-editor-modal', () => {
+            if (typeof onClose === 'function') onClose();
+            return true;
+          });
+        }
+        return undefined;
+      }, [isOpen, onClose]);
+    }
     if (!isOpen) return null;
     const h = getH();
 
     return h('div', {
       className: 'gloss-overlay',
+      'data-modal': 'glossary-editor',
       style: {
         display: 'flex',
         flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
+        alignItems: 'stretch',
+        justifyContent: 'flex-start',
         width: '100%',
         height: '100%',
-        padding: '8px 16px'
+        background: 'var(--p-canvas, #111318)',
+        padding: 'max(12px, env(safe-area-inset-top, 12px)) 16px max(14px, env(safe-area-inset-bottom, 14px))',
+        gap: 10
       }
     },
+      // Top Navigation Bar
       h('div', {
-        className: 'tl-head-inner',
         style: {
           width: '100%',
-          maxWidth: '880px',
+          maxWidth: 880,
           margin: '0 auto',
-          padding: '12px 16px',
-          boxSizing: 'border-box'
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          flexShrink: 0
         }
       },
-        h('div', null,
-          h('div', { className: 'tl-title' }, 'Glossary'),
-          h('div', { className: 'tl-subtitle' }, `${glossaryTermCount} terms · full-screen editor`)
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 } },
+          h('button', { type: 'button', className: 'p-icon-btn', onClick: onClose, 'aria-label': 'Back', title: 'Back' }, ic('ArrowLeft', 18)),
+          h('div', { style: { minWidth: 0 } },
+            h('div', { className: 'tl-title', style: { fontSize: 18, fontWeight: 700, color: 'var(--p-ink)' } }, 'Full Glossary'),
+            h('div', { className: 'tl-subtitle', style: { fontSize: 12, color: 'var(--p-muted)' } }, `${glossaryTermCount} terms${activeGlossaryId ? ` · ${activeGlossaryId}` : ''}`)
+          )
         ),
-        h('div', { className: 'pane-acts' },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 } },
           h('button', {
             type: 'button',
-            className: 'chip-act accent',
-            style: { background: 'var(--p-accent, #F5F5F5)', color: 'var(--p-accent-ink, #000000)', fontWeight: 700, padding: '4px 10px' },
-            onClick: async () => {
-              await handleSaveGlossary(activeGlossaryId);
-            }
-          }, h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } }, ic('Save', 13), activeGlossaryId ? `Save "${activeGlossaryId}"` : 'Save Profile')),
-          h('button', { type: 'button', className: 'chip-act', onClick: () => applyGlossaryPreset('ri') }, 'Cultivation'),
-          h('button', { type: 'button', className: 'chip-act', onClick: () => applyGlossaryPreset('lotm') }, 'Fantasy'),
-          h('button', { type: 'button', className: 'chip-act', onClick: () => applyGlossaryPreset('cote') }, 'School'),
-          h('button', { type: 'button', className: 'chip-act', onClick: () => applyGlossaryPreset('xianxia') }, 'Xianxia'),
-          h('button', { type: 'button', className: 'chip-act accent', disabled: isOptimizingGlossary, onClick: handleAiOptimizeGlossary }, h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } }, ic('Sparkles', 13), isOptimizingGlossary ? 'Optimizing…' : 'AI Optimize')),
-          h('button', { type: 'button', className: 'icon-btn', onClick: onClose, 'aria-label': 'Close', title: 'Close' }, ic('X', 16))
+            className: 'p-pill-btn is-primary',
+            style: { height: 34, fontSize: 12.5, padding: '0 14px', fontWeight: 700 },
+            onClick: async () => { await handleSaveGlossary(activeGlossaryId); }
+          }, ic('Save', 13), activeGlossaryId ? `Save "${activeGlossaryId}"` : 'Save'),
+          h('button', { type: 'button', className: 'p-icon-btn', onClick: onClose, 'aria-label': 'Close', title: 'Close' }, ic('X', 17))
         )
       ),
+
+      // Horizontal Scrollable Presets & Tools Strip (Phone-First, Zero Cramping)
+      h('div', {
+        className: 'omni-soft-tabs',
+        style: {
+          width: '100%',
+          maxWidth: 880,
+          margin: '0 auto',
+          padding: '2px 0 4px',
+          flexShrink: 0
+        }
+      },
+        h('button', { type: 'button', className: 'omni-soft-tab', onClick: () => applyGlossaryPreset('ri') }, 'Cultivation'),
+        h('button', { type: 'button', className: 'omni-soft-tab', onClick: () => applyGlossaryPreset('lotm') }, 'Fantasy'),
+        h('button', { type: 'button', className: 'omni-soft-tab', onClick: () => applyGlossaryPreset('cote') }, 'School'),
+        h('button', { type: 'button', className: 'omni-soft-tab', onClick: () => applyGlossaryPreset('xianxia') }, 'Xianxia'),
+        h('button', { type: 'button', className: 'omni-soft-tab active', disabled: isOptimizingGlossary, onClick: handleAiOptimizeGlossary }, ic('Sparkles', 13), isOptimizingGlossary ? 'Optimizing…' : 'AI Optimize'),
+        h('label', { className: 'omni-soft-tab', style: { cursor: 'pointer' } },
+          ic('Upload', 13),
+          'Import',
+          h('input', { type: 'file', accept: '.txt', style: { display: 'none' }, onChange: importGlossaryFile })
+        ),
+        h('button', { type: 'button', className: 'omni-soft-tab', onClick: exportGlossaryTxt }, ic('Download', 13), 'Export'),
+        h('button', {
+          type: 'button',
+          className: `omni-soft-tab ${smartGlossary ? 'active' : ''}`,
+          onClick: () => { setSmartGlossary(!smartGlossary); localStorage.setItem('smartGlossary', !smartGlossary); }
+        }, ic('Sparkles', 13), `Smart ${smartGlossary ? 'On' : 'Off'}`)
+      ),
+
+      // Flex-1 Scrollable Glossary Editor Canvas
       h('div', {
         className: 'gloss-editor',
         style: {
+          flex: 1,
+          minHeight: 0,
           width: '100%',
-          maxWidth: '880px',
+          maxWidth: 880,
           margin: '0 auto',
           display: 'flex',
           flexDirection: 'column',
-          alignItems: 'center',
-          boxSizing: 'border-box'
+          boxSizing: 'border-box',
+          background: 'var(--p-input, #171a22)',
+          borderRadius: 16
         }
       },
         h('textarea', {
-          value: terminology,
+          value: terminology || '',
           onChange: e => { setTerminology(e.target.value); localStorage.setItem('terminology', e.target.value); },
           placeholder: 'Enter character names and lore terms (e.g. - Character Name -> Character Name (Protagonist))',
           style: {
             width: '100%',
             height: '100%',
-            minHeight: '380px',
-            margin: '0 auto',
-            boxSizing: 'border-box'
+            minHeight: 0,
+            flex: 1,
+            margin: 0,
+            boxSizing: 'border-box',
+            color: 'var(--p-ink, #F5F6F8)',
+            fontFamily: "'IBM Plex Mono', monospace",
+            fontSize: 13,
+            lineHeight: 1.7,
+            padding: '14px 16px'
           }
         })
       ),
+
+      // Bottom Footer Bar
       h('div', {
         className: 'gloss-foot',
         style: {
           width: '100%',
-          maxWidth: '880px',
+          maxWidth: 880,
           margin: '0 auto',
-          boxSizing: 'border-box'
+          padding: '6px 0 0',
+          boxSizing: 'border-box',
+          flexShrink: 0,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10
         }
       },
-        h('span', null, `${glossaryTermCount} terms · ${(terminology || '').split(/\s+/).filter(Boolean).length} words`),
-        h('div', { className: 'pane-acts' },
-          h('button', {
-            type: 'button',
-            className: 'chip-act accent',
-            style: { background: 'var(--p-accent, #F5F5F5)', color: 'var(--p-accent-ink, #000000)', fontWeight: 700 },
-            onClick: async () => {
-              await handleSaveGlossary(activeGlossaryId);
-              onClose();
-            }
-          }, h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } }, ic('Save', 13), 'Save & Close')),
-          h('label', { className: 'chip-act', style: { cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 } },
-            ic('Upload', 13),
-            'Import',
-            h('input', { type: 'file', accept: '.txt', style: { display: 'none' }, onChange: importGlossaryFile })
-          ),
-          h('button', { type: 'button', className: 'chip-act', onClick: exportGlossaryTxt }, h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4 } }, ic('Download', 13), 'Export')),
-          h('button', { type: 'button', className: `chip-act ${smartGlossary ? '' : 'ghost'}`, onClick: () => { setSmartGlossary(!smartGlossary); localStorage.setItem('smartGlossary', !smartGlossary); } }, h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4 } }, ic('Sparkles', 13), `Smart ${smartGlossary ? 'On' : 'Off'}`))
-        )
+        h('span', { style: { fontSize: 12, color: 'var(--p-muted)' } }, `${glossaryTermCount} terms · ${(terminology || '').split(/\s+/).filter(Boolean).length} words`),
+        h('button', {
+          type: 'button',
+          className: 'p-pill-btn is-primary',
+          style: { height: 38, padding: '0 18px', fontWeight: 700, fontSize: 13 },
+          onClick: async () => {
+            await handleSaveGlossary(activeGlossaryId);
+            onClose();
+          }
+        }, ic('Save', 14), 'Save & Close')
       )
     );
   }

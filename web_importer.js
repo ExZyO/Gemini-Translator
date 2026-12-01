@@ -849,11 +849,20 @@
                     window.NativeBridge.fetchNative(url, options),
                     new Promise((_, reject) => setTimeout(() => reject(new Error('Native fetch timed out')), timeoutMs))
                 ]);
-                if (res && (res.status || res.statusCode)) lastHttpStatus = res.status || res.statusCode;
-                if (res && res.data !== undefined && res.data !== null) {
+                const nativeStatus = Number(res?.status || res?.statusCode || 0);
+                if (nativeStatus) lastHttpStatus = nativeStatus;
+                if (nativeStatus === 429 || nativeStatus === 503 || nativeStatus === 502 || nativeStatus === 520 || nativeStatus === 522 || nativeStatus === 524) {
+                    lastDetectedBlock = { blocked: true, type: 'rate_limit', label: `HTTP ${nativeStatus} Rate Limit / Server Busy` };
+                    window.sendTelemetry?.('FETCH_WARN', `[${context}] NativeBridge HTTP ${nativeStatus} rate-limit/busy on ${url}`, { url, context, status: nativeStatus });
+                } else if (res && res.data !== undefined && res.data !== null) {
                     const text = typeof res.data === 'string' ? res.data : JSON.stringify(res.data);
                     const blockCheck = detectBlockOrChallenge(text, options);
-                    if (!blockCheck.blocked) {
+                    if (nativeStatus >= 400) {
+                        lastDetectedBlock = blockCheck.blocked
+                            ? blockCheck
+                            : { blocked: true, type: (nativeStatus === 401 || nativeStatus === 403) ? 'waf_block' : 'http_error', label: `HTTP ${nativeStatus}` };
+                        window.sendTelemetry?.('FETCH_WARN', `[${context}] NativeBridge HTTP ${nativeStatus} error (${lastDetectedBlock.label}) on ${url}`, { url, context, status: nativeStatus });
+                    } else if (!blockCheck.blocked) {
                         clearTimeout(timer);
                         if (onExternalAbort && externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
                         const latency = Date.now() - startTime;
@@ -919,10 +928,13 @@
             } catch (_) {}
         }
 
+        // Skip proxy pool failover on explicit 429/503/404/410 from Android NativeBridge so crawlChapterPool backs off cleanly in <10ms
+        const skipProxyForNativeRateLimit = Boolean(typeof window !== 'undefined' && window.NativeBridge?.fetchNative) && (lastDetectedBlock?.type === 'rate_limit' || lastHttpStatus === 404 || lastHttpStatus === 410) && !options.useProxyOnRateLimit;
+
         // 2. High-Speed Local Direct-Socket Proxy (lncrawl Parity on Desktop)
         // Runs on http://127.0.0.1:9090 when running alongside telemetry_server.js
         const now = Date.now();
-        if (localProxyState !== false || (now - lastLocalProxyCheck > 30000)) {
+        if (!skipProxyForNativeRateLimit && (localProxyState !== false || (now - lastLocalProxyCheck > 30000))) {
             try {
                 if (isUserAborted()) {
                     const abortErr = new Error('Fetch aborted by user');
@@ -981,7 +993,7 @@
         // Cloudflare on syosetu.org strictly blocks datacenter proxy IPs with 522/503.
         // Skip public datacenter proxies for syosetu.org so we fail fast to NativeBridge/Cloudflare resolver in 0ms instead of 30s.
         const isSyosetu = typeof url === 'string' && url.includes('syosetu.org');
-        const proxyPool = isSyosetu ? [] : [
+        const proxyPool = (isSyosetu || skipProxyForNativeRateLimit) ? [] : [
             { name: 'corsproxy.org', getUrl: (u) => `https://corsproxy.org/?url=${encodeURIComponent(u)}` },
             { name: 'corsproxy.io', getUrl: (u) => `https://corsproxy.io/?url=${encodeURIComponent(u)}` },
             { name: 'allorigins.win', getUrl: (u) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}` },
@@ -1078,13 +1090,16 @@
         let errMsg = `Failed to fetch ${url}. All proxies exhausted or rate-limited.`;
         let isCloudflare = false;
         let challengeType = null;
+        if (!lastDetectedBlock && (lastHttpStatus === 429 || lastHttpStatus === 503 || lastHttpStatus === 520 || lastHttpStatus === 522 || lastHttpStatus === 524)) {
+            lastDetectedBlock = { blocked: true, type: 'rate_limit', label: `HTTP ${lastHttpStatus} Rate Limit / Busy` };
+        }
         if (lastDetectedBlock && lastDetectedBlock.type) {
             if (lastDetectedBlock.type === 'turnstile') {
                 errMsg = `Cloudflare Turnstile verification challenge active on remote host. Human verification required.`;
                 isCloudflare = true;
                 challengeType = 'turnstile';
             } else if (lastDetectedBlock.type === 'rate_limit') {
-                errMsg = `Cloudflare rate-limit (Error 1015 / 429) active on remote host. Temporary cooldown needed.`;
+                errMsg = `Cloudflare rate-limit (Error 1015 / 429 / 503) active on remote host. Temporary cooldown needed.`;
                 isCloudflare = true;
                 challengeType = 'rate_limit';
             } else if (lastDetectedBlock.type === 'waf_block') {
@@ -1128,23 +1143,33 @@
             this.failureStreak = 0;
             this.successStreak++;
 
-            // If cruising smoothly with fast latency, rapidly recover toward base speed
-            if (this.currentDelayMs > this.baseDelayMs) {
-                this.currentDelayMs = Math.max(this.baseDelayMs, Math.round(this.currentDelayMs * 0.5));
-                if (this.currentDelayMs <= this.baseDelayMs + 20) {
-                    this.currentDelayMs = this.baseDelayMs;
+            // Step down backoff / restore concurrency gradually after 4 calm successes
+            if (this.successStreak >= 4) {
+                if (this.currentDelayMs > this.baseDelayMs) {
+                    this.currentDelayMs = Math.max(this.baseDelayMs, Math.round(this.currentDelayMs * 0.7));
+                    if (this.currentDelayMs <= this.baseDelayMs + 20) {
+                        this.currentDelayMs = this.baseDelayMs;
+                    }
                 }
+                if (this.currentConcurrency < this.baseConcurrency) {
+                    this.currentConcurrency = Math.min(this.baseConcurrency, this.currentConcurrency + 1);
+                }
+                this.successStreak = 0;
             }
         }
 
         recordThrottle(reason = 'rate_limit', errStatus = 429) {
             const reasonStr = String(reason || '').toLowerCase();
-            const isGenuineRateLimit = errStatus === 429 || errStatus === 1015 || reasonStr.includes('1015') || reasonStr.includes('rate limit') || reasonStr.includes('too many requests') || reasonStr.includes('status 429');
-            if (!isGenuineRateLimit) return; // Do not throttle global pacing for transient network hiccups or 500 retries
+            const isGenuineRateLimit = errStatus === 429 || errStatus === 503 || errStatus === 502 || errStatus === 520 || errStatus === 522 || errStatus === 524 || errStatus === 1015 ||
+                reasonStr.includes('1015') || reasonStr.includes('rate limit') || reasonStr.includes('too many requests') ||
+                reasonStr.includes('status 429') || reasonStr.includes('503') || reasonStr.includes('busy') ||
+                reasonStr.includes('missing_chapter_body') || reasonStr.includes('block_or_error_page');
+            if (!isGenuineRateLimit) return;
 
             this.failureStreak++;
             this.successStreak = 0;
-            this.currentDelayMs = Math.min(250, Math.max(120, this.currentDelayMs + 40));
+            this.currentDelayMs = Math.min(1200, Math.max(350, Math.round(this.currentDelayMs * 1.5) + 100));
+            this.currentConcurrency = Math.max(1, Math.floor(this.currentConcurrency / 2));
         }
 
         getPacingDelay() {
@@ -1153,7 +1178,7 @@
         }
 
         isThrottled() {
-            return false;
+            return this.currentDelayMs > this.baseDelayMs + 50 || this.currentConcurrency < this.baseConcurrency;
         }
     }
 
@@ -1375,21 +1400,93 @@
 
         let lastNotifTime = 0;
         const startTime = Date.now();
-        let isBackingOff = false;
+        let backoffUntil = 0;
         let consecutiveFailures = 0;
+        let activeWorkers = 0;
+        const failedIndices = new Set();
+
+        const saveParsedChapter = (idx, chData) => {
+            if (!chData || (!chData.text && !chData.content)) return false;
+            const item = chapterList[idx] || {};
+            let chapterText = chData.text || chData.content || '';
+            const transformer = (typeof window !== 'undefined' && window.ContentTransformerEngine) ? window.ContentTransformerEngine : (typeof ContentTransformerEngine !== 'undefined' ? ContentTransformerEngine : null);
+            if (transformer && typeof transformer.sanitizeForStorage === 'function') {
+                chapterText = transformer.sanitizeForStorage(chapterText);
+            }
+            const trapCleaner = (typeof window !== 'undefined' && window.stripInvisibleTrapsAndWatermarks) ? window.stripInvisibleTrapsAndWatermarks : (typeof stripInvisibleTrapsAndWatermarks === 'function' ? stripInvisibleTrapsAndWatermarks : null);
+            if (typeof trapCleaner === 'function') {
+                chapterText = trapCleaner(chapterText);
+            }
+            if (siteRecipe && RE) {
+                chapterText = RE.postProcessText(siteRecipe, chapterText);
+            }
+            const stripFn = (typeof window !== 'undefined' && window.stripLeadingTitleFromContent) ? window.stripLeadingTitleFromContent : null;
+            const cleanFn = (typeof cleanChapterTitle === 'function') ? cleanChapterTitle : ((typeof window !== 'undefined' && window.cleanChapterTitle) ? window.cleanChapterTitle : null);
+            const rawChTitle = chData.title || item.title || `Chapter ${idx + 1}`;
+            const novelTitle = ctrl.novelMeta?.title || meta?.title || '';
+            const chTitle = cleanFn ? cleanFn(rawChTitle, novelTitle) : rawChTitle;
+            if (typeof stripFn === 'function' && chTitle) {
+                chapterText = stripFn(chapterText, chTitle, chData.originalTitle);
+            }
+            const words = chapterText.split(/\s+/).filter(Boolean).length;
+            const rawClean = chapterText.replace(/<[^>]+>/g, '').trim();
+            if ((words < 5 || rawClean.length < 35) && !chData.isPlaceholder) {
+                console.warn(`[Crawl Pool] Chapter ${idx + 1} content rejected as empty/truncated (${words}w, ${rawClean.length}c). Triggering retry...`);
+                return false;
+            }
+            const imgCount = (chapterText.match(/!\[Illustration\]/g) || []).length;
+            totalImagesCount += imgCount;
+            totalWordsEstimate += words;
+            const newChapterObj = {
+                idx: isPreSliced ? (chapterRange.start - 1 + idx) : idx,
+                url: item.url || '',
+                title: chTitle,
+                text: chapterText,
+                content: chapterText,
+                words,
+                arc: chData.arc || item.arc || '',
+                volume: chData.volume || item.volume || ''
+            };
+            chapters.push(newChapterObj);
+            completedIndices.add(idx);
+            consecutiveFailures = 0;
+
+            window.sendTelemetry?.('CHAPTER_OK', `Saved Ch ${idx + 1}/${chapterList.length}: ${newChapterObj.title} (${words}w, ${completedIndices.size}/${targetChapterCount} done)`);
+
+            if (ctrl.onChapterDone && !ctrl.isPaused && !ctrl.isCancelled) {
+                try {
+                    ctrl.onChapterDone(newChapterObj, chapters, {
+                        current: completedIndices.size,
+                        completedCount: completedIndices.size,
+                        total: targetChapterCount,
+                        totalCount: targetChapterCount,
+                        totalWords: totalWordsEstimate,
+                        chapterList: chapterList,
+                        title: ctrl.novelMeta?.title || meta?.title || '',
+                        author: ctrl.novelMeta?.author || meta?.author || '',
+                        summary: ctrl.novelMeta?.summary || meta?.summary || '',
+                        cover: ctrl.novelMeta?.cover || meta?.cover || ''
+                    });
+                } catch (cbErr) {
+                    console.warn('onChapterDone callback error:', cbErr);
+                }
+            }
+            return true;
+        };
 
         window.sendTelemetry?.('CRAWL', `Starting ingestion pool (${concurrency} workers, ${baseDelay}ms base delay) for ${hasRange ? `${targetChapterCount} chapters (Ch. ${rangeStart + 1}–${rangeEnd + 1})` : `${chapterList.length} chapters`}: ${meta?.title || 'Novel'}`);
 
         const worker = async () => {
-            while (pendingQueue.length > 0) {
-                if (ctrl.isPaused || ctrl.isCancelled) break;
-
-                // If another worker encountered a rate limit (e.g. 1015), wait for cooldown
-                while (isBackingOff && !ctrl.isPaused && !ctrl.isCancelled) {
-                    await new Promise(r => setTimeout(r, 600));
+            while (pendingQueue.length > 0 && !ctrl.isPaused && !ctrl.isCancelled) {
+                const nowMs = Date.now();
+                if (nowMs < backoffUntil) {
+                    await new Promise(r => setTimeout(r, Math.min(600, backoffUntil - nowMs)));
+                    continue;
                 }
-
-                if (ctrl.isPaused || ctrl.isCancelled) break;
+                if (activeWorkers >= speedCtrl.currentConcurrency) {
+                    await new Promise(r => setTimeout(r, 250));
+                    continue;
+                }
 
                 const currentIndex = pendingQueue.shift();
                 if (currentIndex === undefined) break;
@@ -1401,215 +1498,138 @@
                 let rateLimitDetected = false;
                 let brokenSkip = false;
 
-                while (attempts < 4 && !chData && !ctrl.isPaused && !ctrl.isCancelled) {
-                    attempts++;
-                    try {
-                        // Polite adaptive inter-request pacing
-                        const currentDelay = speedCtrl.getPacingDelay();
-                        if (speedCtrl.isThrottled()) {
-                            progressCb?.(`Adaptive speed control active (${currentDelay}ms pacing)... (${completedIndices.size}/${chapterList.length} ch done)`);
-                        }
-                        if (currentDelay > 15) {
-                            await new Promise(r => setTimeout(r, currentDelay));
-                        }
-                        if (ctrl.isPaused || ctrl.isCancelled) break;
-
-                        const reqStart = Date.now();
-                        chData = await extractContentFn(item, currentIndex);
-                        if (ctrl.isPaused || ctrl.isCancelled) break;
-
-                        // Validate content: reject Cloudflare blocks, 429 rate limits, and error pages
-                        if (chData && (chData.text || chData.content)) {
-                            const fullContent = chData.text || chData.content || '';
-                            const blockCheck = detectBlockOrChallenge(fullContent);
-                            const transformer = (typeof window !== 'undefined' && window.ContentTransformerEngine) ? window.ContentTransformerEngine : (typeof ContentTransformerEngine !== 'undefined' ? ContentTransformerEngine : null);
-                            const isErrorContent = blockCheck.blocked || (transformer && transformer.isErrorOrBlockContent(fullContent));
-                            if (isErrorContent) {
-                                rateLimitDetected = true;
-                                speedCtrl.recordThrottle(blockCheck.label || 'block_or_error_page', 429);
-                                chData = null; // REJECT: Never save error or block text as chapter content
-                            } else {
-                                speedCtrl.recordSuccess(Date.now() - reqStart);
+                activeWorkers++;
+                try {
+                    while (attempts < 2 && !chData && !ctrl.isPaused && !ctrl.isCancelled) {
+                        attempts++;
+                        try {
+                            const currentDelay = speedCtrl.getPacingDelay();
+                            if (speedCtrl.isThrottled()) {
+                                progressCb?.(`Adaptive speed control active (${currentDelay}ms pacing)... (${completedIndices.size}/${chapterList.length} ch done)`);
                             }
-                        }
-                    } catch (fetchErr) {
-                        if (siteRecipe?.network?.skipBroken && (fetchErr?.httpStatus === 404 || fetchErr?.httpStatus === 410)) {
-                            brokenSkip = true;
-                            break;
-                        }
-                        const errMsg = String(fetchErr?.message || '').toLowerCase();
-                        if (errMsg.includes('1015') || errMsg.includes('rate limit') || errMsg.includes('429') || errMsg.includes('too many requests')) {
-                            rateLimitDetected = true;
-                            speedCtrl.recordThrottle(errMsg, 429);
-                        } else {
-                            if (attempts < 4) {
-                                const backoffDelay = Math.min(4000, (600 * Math.pow(2, attempts - 1)) + (Math.random() * 300));
+                            if (currentDelay > 15) {
+                                await new Promise(r => setTimeout(r, currentDelay));
+                            }
+                            if (ctrl.isPaused || ctrl.isCancelled) break;
+
+                            const reqStart = Date.now();
+                            chData = await extractContentFn(item, currentIndex);
+                            if (ctrl.isPaused || ctrl.isCancelled) break;
+
+                            if (chData && (chData.text || chData.content)) {
+                                const fullContent = chData.text || chData.content || '';
+                                const blockCheck = detectBlockOrChallenge(fullContent, { allowEmpty: true });
+                                const transformer = (typeof window !== 'undefined' && window.ContentTransformerEngine) ? window.ContentTransformerEngine : (typeof ContentTransformerEngine !== 'undefined' ? ContentTransformerEngine : null);
+                                const isErrorContent = blockCheck.blocked || (transformer && transformer.isErrorOrBlockContent(fullContent));
+                                if (isErrorContent) {
+                                    rateLimitDetected = true;
+                                    speedCtrl.recordThrottle(blockCheck.label || 'block_or_error_page', 429);
+                                    chData = null;
+                                } else {
+                                    speedCtrl.recordSuccess(Date.now() - reqStart);
+                                }
+                            }
+                        } catch (fetchErr) {
+                            if (siteRecipe?.network?.skipBroken && (fetchErr?.httpStatus === 404 || fetchErr?.httpStatus === 410)) {
+                                brokenSkip = true;
+                                break;
+                            }
+                            const errMsg = String(fetchErr?.message || '').toLowerCase();
+                            const errSt = Number(fetchErr?.httpStatus || 0);
+                            if (errSt === 429 || errSt === 503 || errSt === 502 || errSt === 520 || errSt === 522 || errSt === 524 ||
+                                errMsg.includes('1015') || errMsg.includes('rate limit') || errMsg.includes('429') || errMsg.includes('503') ||
+                                errMsg.includes('too many requests') || errMsg.includes('missing_chapter_body')) {
+                                rateLimitDetected = true;
+                                speedCtrl.recordThrottle(errMsg || 'http_busy', errSt || 503);
+                            } else if (attempts < 2) {
+                                const backoffDelay = Math.min(2500, (500 * Math.pow(2, attempts - 1)) + (Math.random() * 200));
                                 await new Promise(r => setTimeout(r, backoffDelay));
                             }
                         }
-                    }
 
-                    if (rateLimitDetected && !ctrl.isPaused && !ctrl.isCancelled) {
-                        rateLimitDetected = false;
-                        isBackingOff = true;
-                        const cooldownSec = Math.min(8, 2 + (attempts * 2));
-                        console.warn(`[Rate Limit] detected on chapter ${currentIndex + 1}. Cooling down ${cooldownSec}s...`);
-                        window.sendTelemetry?.('RATE_LIMIT_COOLDOWN', `Rate limit on Ch ${currentIndex + 1}. Cooldown: ${cooldownSec}s...`);
-                        for (let c = cooldownSec; c > 0; c--) {
-                            if (ctrl.isPaused || ctrl.isCancelled) break;
-                            progressCb?.(`Rate limit cooldown: resuming in ${c}s... (${completedIndices.size}/${chapterList.length} ch done)`);
-                            await new Promise(r => setTimeout(r, 1000));
-                        }
-                        isBackingOff = false;
-                    }
-                }
-
-                let chapterSaved = false;
-                if (chData && (chData.text || chData.content)) {
-                    let chapterText = chData.text || chData.content || '';
-                    const transformer = (typeof window !== 'undefined' && window.ContentTransformerEngine) ? window.ContentTransformerEngine : (typeof ContentTransformerEngine !== 'undefined' ? ContentTransformerEngine : null);
-                    if (transformer && typeof transformer.sanitizeForStorage === 'function') {
-                        chapterText = transformer.sanitizeForStorage(chapterText);
-                    }
-                    const trapCleaner = (typeof window !== 'undefined' && window.stripInvisibleTrapsAndWatermarks) ? window.stripInvisibleTrapsAndWatermarks : (typeof stripInvisibleTrapsAndWatermarks === 'function' ? stripInvisibleTrapsAndWatermarks : null);
-                    if (typeof trapCleaner === 'function') {
-                        chapterText = trapCleaner(chapterText);
-                    }
-                    if (siteRecipe && RE) {
-                        chapterText = RE.postProcessText(siteRecipe, chapterText);
-                    }
-                    const stripFn = (typeof window !== 'undefined' && window.stripLeadingTitleFromContent) ? window.stripLeadingTitleFromContent : null;
-                    const cleanFn = (typeof cleanChapterTitle === 'function') ? cleanChapterTitle : ((typeof window !== 'undefined' && window.cleanChapterTitle) ? window.cleanChapterTitle : null);
-                    const rawChTitle = chData.title || item.title || `Chapter ${currentIndex + 1}`;
-                    const novelTitle = ctrl.novelMeta?.title || meta?.title || '';
-                    const chTitle = cleanFn ? cleanFn(rawChTitle, novelTitle) : rawChTitle;
-                    if (typeof stripFn === 'function' && chTitle) {
-                        chapterText = stripFn(chapterText, chTitle, chData.originalTitle);
-                    }
-                    const words = chapterText.split(/\s+/).filter(Boolean).length;
-                    const rawClean = chapterText.replace(/<[^>]+>/g, '').trim();
-                    if ((words < 5 || rawClean.length < 35) && !chData.isPlaceholder) {
-                        console.warn(`[Crawl Pool] Chapter ${currentIndex + 1} content rejected as empty/truncated (${words}w, ${rawClean.length}c). Triggering retry...`);
-                    } else {
-                        const imgCount = (chapterText.match(/!\[Illustration\]/g) || []).length;
-                        totalImagesCount += imgCount;
-                        totalWordsEstimate += words;
-                        const newChapterObj = {
-                            idx: isPreSliced ? (chapterRange.start - 1 + currentIndex) : currentIndex,
-                            url: item.url || '',
-                            title: chTitle,
-                            text: chapterText,
-                            content: chapterText,
-                            words,
-                            arc: chData.arc || item.arc || '',
-                            volume: chData.volume || item.volume || ''
-                        };
-                        chapters.push(newChapterObj);
-                        completedIndices.add(currentIndex);
-
-                        window.sendTelemetry?.('CHAPTER_OK', `Saved Ch ${currentIndex + 1}/${chapterList.length}: ${newChapterObj.title} (${words}w, ${completedIndices.size}/${targetChapterCount} done)`);
-
-                        if (ctrl.onChapterDone && !ctrl.isPaused && !ctrl.isCancelled) {
-                            try {
-                                ctrl.onChapterDone(newChapterObj, chapters, {
-                                    current: completedIndices.size,
-                                    completedCount: completedIndices.size,
-                                    total: targetChapterCount,
-                                    totalCount: targetChapterCount,
-                                    totalWords: totalWordsEstimate,
-                                    chapterList: chapterList,
-                                    title: ctrl.novelMeta?.title || meta?.title || '',
-                                    author: ctrl.novelMeta?.author || meta?.author || '',
-                                    summary: ctrl.novelMeta?.summary || meta?.summary || '',
-                                    cover: ctrl.novelMeta?.cover || meta?.cover || ''
-                                });
-                            } catch (cbErr) {
-                                console.warn('onChapterDone callback error:', cbErr);
+                        if (rateLimitDetected && !ctrl.isPaused && !ctrl.isCancelled) {
+                            rateLimitDetected = false;
+                            const cooldownSec = Math.min(4, 2 + attempts);
+                            backoffUntil = Math.max(backoffUntil, Date.now() + cooldownSec * 1000);
+                            console.warn(`[Rate Limit] detected on chapter ${currentIndex + 1}. Cooling down ${cooldownSec}s...`);
+                            window.AppLogger?.log('warn', 'Crawler', `Rate limit on Ch ${currentIndex + 1}. Cooldown ${cooldownSec}s (concurrency=${speedCtrl.currentConcurrency}, delay=${speedCtrl.currentDelayMs}ms).`);
+                            window.sendTelemetry?.('RATE_LIMIT_COOLDOWN', `Rate limit on Ch ${currentIndex + 1}. Cooldown: ${cooldownSec}s...`);
+                            while (Date.now() < backoffUntil && !ctrl.isPaused && !ctrl.isCancelled) {
+                                const rem = Math.max(1, Math.ceil((backoffUntil - Date.now()) / 1000));
+                                progressCb?.(`Rate limit cooldown: resuming in ${rem}s... (${completedIndices.size}/${chapterList.length} ch done)`);
+                                await new Promise(r => setTimeout(r, Math.min(1000, Math.max(100, backoffUntil - Date.now()))));
                             }
-                        }
-                        chapterSaved = true;
-                    }
-                }
-                
-                if (brokenSkip) {
-                    console.warn(`[SiteRecipe] Chapter ${currentIndex + 1} skipped (404/410 broken page).`);
-                    const placeholder = {
-                        idx: isPreSliced ? (chapterRange.start - 1 + currentIndex) : currentIndex,
-                        url: item.url || '',
-                        title: item.title || `Chapter ${currentIndex + 1}`,
-                        text: `<p>[Skipped: this chapter page no longer exists on the site]</p>`,
-                        content: `<p>[Skipped: this chapter page no longer exists on the site]</p>`,
-                        words: 10,
-                        isPlaceholder: true
-                    };
-                    chapters.push(placeholder);
-                    completedIndices.add(currentIndex);
-                    continue;
-                }
-
-                if (!chapterSaved && !ctrl.isPaused && !ctrl.isCancelled) {
-                    const retries = (chapterRetryCounts.get(currentIndex) || 0) + 1;
-                    chapterRetryCounts.set(currentIndex, retries);
-                    if (retries <= 3) {
-                        const retryBackoff = Math.min(2500, (600 * Math.pow(2, retries - 1)) + (Math.random() * 200));
-                        console.warn(`Chapter ${currentIndex + 1} incomplete/rate-limited; retry ${retries}/3 in ${Math.round(retryBackoff)}ms.`);
-                        window.sendTelemetry?.('CHAPTER_RETRY', `Ch ${currentIndex + 1} retry ${retries}/3 in ${Math.round(retryBackoff)}ms.`);
-                        pendingQueue.push(currentIndex);
-                        await new Promise(r => setTimeout(r, retryBackoff));
-                    } else {
-                        consecutiveFailures++;
-                        console.warn(`Chapter ${currentIndex + 1} failed after 3 retries (consecutive failures: ${consecutiveFailures}).`);
-
-                        if (consecutiveFailures >= 3) {
-                            console.warn(`[Circuit Breaker] 3 consecutive chapters failed. Auto-pausing crawl session to protect novel data.`);
-                            window.sendTelemetry?.('CIRCUIT_BREAKER', `Auto-paused: 3 consecutive chapters failed.`, { currentIndex, novel: meta?.title });
-                            ctrl.isPaused = true;
-                            ctrl.circuitBreakerTripped = true;
-                            ctrl.pauseReason = '3 consecutive chapters unreachable (remote block or connection drop).';
-                            progressCb?.(`⏸ Auto-paused to protect novel: 3 consecutive chapters unreachable. Progress saved.`);
-                            pendingQueue.unshift(currentIndex);
                             break;
                         }
+                    }
 
-                        console.warn(`Chapter ${currentIndex + 1} failed after 3 retries; generating placeholder.`);
-                        const placeholder = {
-                            idx: currentIndex,
-                            title: item.title || `Chapter ${currentIndex + 1}`,
+                    let chapterSaved = saveParsedChapter(currentIndex, chData);
+
+                    if (brokenSkip) {
+                        console.warn(`[SiteRecipe] Chapter ${currentIndex + 1} skipped (404/410 broken page).`);
+                        chapters.push({
+                            idx: isPreSliced ? (chapterRange.start - 1 + currentIndex) : currentIndex,
                             url: item.url || '',
-                            text: '<p><em>[Chapter content unavailable from source at time of download.]</em></p>',
-                            content: '<p><em>[Chapter content unavailable from source at time of download.]</em></p>',
-                            words: 0,
-                            isPlaceholder: true,
-                            errorReason: 'download_failed'
-                        };
-                        chapters.push(placeholder);
+                            title: item.title || `Chapter ${currentIndex + 1}`,
+                            text: `<p>[Skipped: this chapter page no longer exists on the site]</p>`,
+                            content: `<p>[Skipped: this chapter page no longer exists on the site]</p>`,
+                            words: 10,
+                            isPlaceholder: true
+                        });
                         completedIndices.add(currentIndex);
+                        continue;
                     }
-                }
 
-                completedCount = completedIndices.size;
-                const pct = Math.min(99, Math.round(15 + ((completedCount / targetChapterCount) * 84)));
-                const elapsedSec = Math.max(1, Math.floor((Date.now() - startTime) / 1000));
-                const min = Math.floor(elapsedSec / 60);
-                const sec = elapsedSec % 60;
-                const timeStr = (min > 0 ? `${min}m ` : '') + `${sec}s`;
-                const speed = (completedCount / elapsedSec).toFixed(1);
+                    if (!chapterSaved && !ctrl.isPaused && !ctrl.isCancelled) {
+                        const retries = (chapterRetryCounts.get(currentIndex) || 0) + 1;
+                        chapterRetryCounts.set(currentIndex, retries);
+                        if (retries <= 2) {
+                            const retryBackoff = Math.min(2000, (500 * Math.pow(2, retries - 1)) + (Math.random() * 200));
+                            console.warn(`Chapter ${currentIndex + 1} incomplete/rate-limited; retry ${retries}/2 in ${Math.round(retryBackoff)}ms.`);
+                            window.sendTelemetry?.('CHAPTER_RETRY', `Ch ${currentIndex + 1} retry ${retries}/2 in ${Math.round(retryBackoff)}ms.`);
+                            pendingQueue.push(currentIndex);
+                            await new Promise(r => setTimeout(r, retryBackoff));
+                        } else {
+                            consecutiveFailures++;
+                            failedIndices.add(currentIndex);
+                            console.warn(`Chapter ${currentIndex + 1} deferred to sequential rescue pass (consecutive failures: ${consecutiveFailures}).`);
+                            window.AppLogger?.log('warn', 'Crawler', `Ch ${currentIndex + 1} deferred to sequential rescue pass (${item.url || ''})`);
 
-                if (!ctrl.isPaused && !ctrl.isCancelled) {
-                    const progressLabel = hasRange
-                        ? ` Ingested: ${completedCount}/${targetChapterCount} new ch (Ch. ${rangeStart + 1}–${rangeEnd + 1}) (${pct}%) • ${timeStr} (${speed} ch/s) • ~${totalWordsEstimate.toLocaleString()} words`
-                        : ` Ingested: ${chapters.length}/${chapterList.length} ch (${pct}%) • ${timeStr} (${speed} ch/s) • ~${totalWordsEstimate.toLocaleString()} words`;
-                    progressCb?.(progressLabel, pct);
-
-                    const now = Date.now();
-                    if (now - lastNotifTime > 2000 || completedCount === targetChapterCount) {
-                        lastNotifTime = now;
-                        window.NativeBridge?.showProgressNotification?.('Gemini Web Importer', `Ingesting novel: ${completedCount}/${targetChapterCount} ch (${pct}%) • ${timeStr}`, pct, true);
+                            if (consecutiveFailures >= 6) {
+                                console.warn(`[Circuit Breaker] 6 consecutive chapters failed. Auto-pausing crawl session to protect novel data.`);
+                                window.sendTelemetry?.('CIRCUIT_BREAKER', `Auto-paused: 6 consecutive chapters failed.`, { currentIndex, novel: meta?.title });
+                                ctrl.isPaused = true;
+                                ctrl.circuitBreakerTripped = true;
+                                ctrl.pauseReason = '6 consecutive chapters unreachable (remote block or connection drop).';
+                                progressCb?.(`Auto-paused to protect novel: 6 consecutive chapters unreachable. Progress saved.`);
+                                pendingQueue.unshift(currentIndex);
+                                break;
+                            }
+                        }
                     }
-                }
 
-                if (ctrl.isPaused || ctrl.isCancelled) {
-                    break;
+                    completedCount = completedIndices.size;
+                    const pct = Math.min(99, Math.round(15 + ((completedCount / targetChapterCount) * 84)));
+                    const elapsedSec = Math.max(1, Math.floor((Date.now() - startTime) / 1000));
+                    const min = Math.floor(elapsedSec / 60);
+                    const sec = elapsedSec % 60;
+                    const timeStr = (min > 0 ? `${min}m ` : '') + `${sec}s`;
+                    const speed = (completedCount / elapsedSec).toFixed(1);
+
+                    if (!ctrl.isPaused && !ctrl.isCancelled) {
+                        const progressLabel = hasRange
+                            ? ` Ingested: ${completedCount}/${targetChapterCount} new ch (Ch. ${rangeStart + 1}–${rangeEnd + 1}) (${pct}%) • ${timeStr} (${speed} ch/s) • ~${totalWordsEstimate.toLocaleString()} words`
+                            : ` Ingested: ${chapters.length}/${chapterList.length} ch (${pct}%) • ${timeStr} (${speed} ch/s) • ~${totalWordsEstimate.toLocaleString()} words`;
+                        progressCb?.(progressLabel, pct);
+
+                        const now = Date.now();
+                        if (now - lastNotifTime > 2000 || completedCount === targetChapterCount) {
+                            lastNotifTime = now;
+                            window.NativeBridge?.showProgressNotification?.('Gemini Web Importer', `Ingesting novel: ${completedCount}/${targetChapterCount} ch (${pct}%) • ${timeStr}`, pct, true);
+                        }
+                    }
+                } finally {
+                    activeWorkers = Math.max(0, activeWorkers - 1);
                 }
             }
         };
@@ -1617,16 +1637,69 @@
         try {
             const workers = Array.from({ length: Math.min(concurrency, pendingQueue.length || 1) }, () => worker());
             await Promise.all(workers);
+
+            // Calm Sequential Rescue Pass for any chapters that hit rate limits/errors during burst crawling
+            if (failedIndices.size > 0 && !ctrl.isPaused && !ctrl.isCancelled) {
+                const rescueList = Array.from(failedIndices).sort((a, b) => a - b);
+                window.AppLogger?.log('warn', 'Crawler', `Sequential rescue pass started for ${rescueList.length} failed/skipped chapter(s).`);
+                for (const rIdx of rescueList) {
+                    if (ctrl.isPaused || ctrl.isCancelled) break;
+                    if (completedIndices.has(rIdx)) { failedIndices.delete(rIdx); continue; }
+                    const rItem = chapterList[rIdx] || {};
+                    let rescued = false;
+                    let lastRescueErr = '';
+                    for (let rAttempt = 1; rAttempt <= 3 && !rescued && !ctrl.isPaused && !ctrl.isCancelled; rAttempt++) {
+                        progressCb?.(`Rescuing Ch ${rIdx + 1}/${chapterList.length} (attempt ${rAttempt}/3)...`);
+                        await new Promise(r => setTimeout(r, 600));
+                        if (ctrl.isPaused || ctrl.isCancelled) break;
+                        try {
+                            const rData = await extractContentFn(rItem, rIdx);
+                            const fullTxt = rData ? (rData.text || rData.content || '') : '';
+                            const blockCheck = fullTxt ? detectBlockOrChallenge(fullTxt, { allowEmpty: true }) : { blocked: true, label: 'empty' };
+                            const transformer = (typeof window !== 'undefined' && window.ContentTransformerEngine) ? window.ContentTransformerEngine : (typeof ContentTransformerEngine !== 'undefined' ? ContentTransformerEngine : null);
+                            if (fullTxt && !blockCheck.blocked && !(transformer && transformer.isErrorOrBlockContent(fullTxt))) {
+                                rescued = saveParsedChapter(rIdx, rData);
+                            } else {
+                                lastRescueErr = blockCheck.label || 'blocked_or_empty';
+                            }
+                        } catch (rErr) {
+                            lastRescueErr = rErr?.message || 'fetch_error';
+                        }
+                        if (!rescued && rAttempt < 3 && !ctrl.isPaused && !ctrl.isCancelled) {
+                            await new Promise(r => setTimeout(r, 1500 * rAttempt));
+                        }
+                    }
+                    if (rescued) {
+                        failedIndices.delete(rIdx);
+                        window.AppLogger?.log('info', 'Crawler', `CHAPTER_RESCUED: Ch ${rIdx + 1} (${rItem.title || ''})`);
+                        window.sendTelemetry?.('CHAPTER_RESCUED', `Rescued Ch ${rIdx + 1}: ${rItem.title || ''}`);
+                    } else if (!ctrl.isPaused && !ctrl.isCancelled) {
+                        const errNote = lastRescueErr || 'All burst retries and sequential rescue exhausted';
+                        window.AppLogger?.log('error', 'Crawler', `Chapter ${rIdx + 1} permanently failed (${rItem.title || ''} | ${rItem.url || ''}): ${errNote}`);
+                        chapters.push({
+                            idx: isPreSliced ? (chapterRange.start - 1 + rIdx) : rIdx,
+                            title: rItem.title || `Chapter ${rIdx + 1}`,
+                            url: rItem.url || '',
+                            text: '<p><em>[Chapter content unavailable from source at time of download.]</em></p>',
+                            content: '<p><em>[Chapter content unavailable from source at time of download.]</em></p>',
+                            words: 0,
+                            isPlaceholder: true,
+                            errorReason: errNote
+                        });
+                        completedIndices.add(rIdx);
+                    }
+                }
+            }
         } finally {
             try {
                 if (wakeLockObj) { wakeLockObj.release().catch(() => {}); }
                 window.NativeBridge?.releaseWakeLock?.();
                 if (!ctrl.isPaused && !ctrl.isCancelled) {
-                    window.NativeBridge?.clearProgressNotification?.(true, 'Novel Ingestion Complete! ', `${chapters.length} chapters downloaded and saved.`);
+                    window.NativeBridge?.clearProgressNotification?.(true, 'Novel Ingestion Complete!', `${chapters.length} chapters downloaded and saved.`);
                     window.sendTelemetry?.('CRAWL_DONE', `Novel ingestion completed: ${chapters.length} chapters downloaded and saved.`);
                 } else if (ctrl.isPaused) {
                     window.NativeBridge?.clearProgressNotification?.(false);
-                    window.NativeBridge?.showCompletionNotification?.('Novel Ingestion Paused ⏸', `Paused at ${chapters.length}/${targetChapterCount} chapters. Saved to Library.`);
+                    window.NativeBridge?.showCompletionNotification?.('Novel Ingestion Paused', `Paused at ${chapters.length}/${targetChapterCount} chapters. Saved to Library.`);
                     window.sendTelemetry?.('CRAWL_PAUSED', `Novel ingestion paused at ${chapters.length}/${targetChapterCount} chapters. Saved to Library.`);
                 } else if (ctrl.isCancelled) {
                     window.NativeBridge?.clearProgressNotification?.(false);

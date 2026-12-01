@@ -6,6 +6,9 @@
   // In-memory zero-cost cache of settings to avoid continuous synchronous localStorage.getItem calls
   let _telemetryEnabled = false;
   let _telemetryVerbose = false;
+  let _adbLoggingEnabled = true;
+  let _liveLogcatEnabled = false;
+  let _liveLogcatAutoRefresh = false;
   let _telemetryServerUrl = 'http://127.0.0.1:9090';
   let _backoffUntil = 0;
   let _consecutiveFailures = 0;
@@ -15,6 +18,9 @@
       if (typeof localStorage !== 'undefined') {
         _telemetryEnabled = localStorage.getItem('telemetry_enabled') !== 'false';
         _telemetryVerbose = localStorage.getItem('telemetry_verbose') === 'true';
+        _adbLoggingEnabled = localStorage.getItem('gemini_adb_logging') !== 'false';
+        _liveLogcatEnabled = localStorage.getItem('gemini_live_logcat') === 'true';
+        _liveLogcatAutoRefresh = localStorage.getItem('gemini_live_logcat_autorefresh') === 'true';
         const defaultServer = (typeof window !== 'undefined' && window.location && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'))
           ? 'http://127.0.0.1:9090'
           : (localStorage.getItem('telemetry_server_url') || 'http://127.0.0.1:9090');
@@ -32,6 +38,9 @@
         _origSetItem(key, val);
         if (key === 'telemetry_enabled') _telemetryEnabled = val !== 'false';
         else if (key === 'telemetry_verbose') _telemetryVerbose = val === 'true';
+        else if (key === 'gemini_adb_logging') _adbLoggingEnabled = val !== 'false';
+        else if (key === 'gemini_live_logcat') _liveLogcatEnabled = val === 'true';
+        else if (key === 'gemini_live_logcat_autorefresh') _liveLogcatAutoRefresh = val === 'true';
         else if (key === 'telemetry_server_url') {
           _telemetryServerUrl = val;
           _consecutiveFailures = 0;
@@ -44,7 +53,7 @@
     window.addEventListener('storage', syncConfigFromStorage);
   }
 
-  // Explicit helper to update telemetry configuration programmatically
+  // Explicit helper to update telemetry and ADB logcat configuration programmatically
   window.updateTelemetryConfig = function(opts = {}) {
     if (opts.enabled !== undefined) _telemetryEnabled = !!opts.enabled;
     if (opts.verbose !== undefined) _telemetryVerbose = !!opts.verbose;
@@ -54,6 +63,27 @@
       _backoffUntil = 0;
     }
   };
+  window.updateAdbLogConfig = function(opts = {}) {
+    try {
+      if (opts.adbLogging !== undefined) {
+        _adbLoggingEnabled = !!opts.adbLogging;
+        if (typeof localStorage !== 'undefined') localStorage.setItem('gemini_adb_logging', String(_adbLoggingEnabled));
+      }
+      if (opts.liveLogcat !== undefined) {
+        _liveLogcatEnabled = !!opts.liveLogcat;
+        if (typeof localStorage !== 'undefined') localStorage.setItem('gemini_live_logcat', String(_liveLogcatEnabled));
+      }
+      if (opts.autoRefresh !== undefined) {
+        _liveLogcatAutoRefresh = !!opts.autoRefresh;
+        if (typeof localStorage !== 'undefined') localStorage.setItem('gemini_live_logcat_autorefresh', String(_liveLogcatAutoRefresh));
+      }
+    } catch(_) {}
+  };
+  window.getAdbLogConfig = () => ({
+    adbLogging: _adbLoggingEnabled,
+    liveLogcat: _liveLogcatEnabled,
+    autoRefresh: _liveLogcatAutoRefresh
+  });
   window.isTelemetryActive = () => _telemetryEnabled;
 
   const maskKey = (k) => (!k ? '' : (k.length > 10 ? `${k.slice(0, 6)}…${k.slice(-4)}` : k));
@@ -188,47 +218,101 @@
     }
   };
 
-  // Auto-stream console warnings & errors to PC Agent
+  // Auto-stream console warnings, errors & global crashes to AppLogger, ADB Logcat & PC Agent
+  let _inLoggerMirror = false;
   const _origWarn = console.warn;
   const _origError = console.error;
   console.warn = function(...args) {
     _origWarn.apply(console, args);
-    if (!_telemetryEnabled) return;
+    if (_inLoggerMirror) return;
+    _inLoggerMirror = true;
     try {
       const msg = args.map(a => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' ');
-      window.sendTelemetry('WARN', msg);
-    } catch(e) {}
+      if (_adbLoggingEnabled && window.NativeBridge?.adbLog) {
+        window.NativeBridge.adbLog('WARN', 'Console', msg, true);
+      }
+      if (_telemetryEnabled) window.sendTelemetry('WARN', msg);
+    } catch(e) {} finally {
+      _inLoggerMirror = false;
+    }
   };
   console.error = function(...args) {
     _origError.apply(console, args);
-    if (!_telemetryEnabled) return;
+    if (_inLoggerMirror) return;
+    _inLoggerMirror = true;
     try {
       const msg = args.map(a => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' ');
-      window.sendTelemetry('ERROR', msg);
-    } catch(e) {}
+      window.AppLogger?.log('error', 'Console', msg);
+    } catch(e) {
+      if (_adbLoggingEnabled && window.NativeBridge?.adbLog) {
+        try { window.NativeBridge.adbLog('ERROR', 'Console', String(args[0] || 'error'), true); } catch(_) {}
+      }
+      if (_telemetryEnabled) window.sendTelemetry('ERROR', String(args[0] || 'error'));
+    } finally {
+      _inLoggerMirror = false;
+    }
+  };
+
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('error', (evt) => {
+      if (_inLoggerMirror) return;
+      _inLoggerMirror = true;
+      try {
+        const loc = evt?.filename ? `${evt.filename}:${evt.lineno || 0}` : 'window';
+        const msg = `${evt?.message || 'Script error'} (${loc})`;
+        window.AppLogger?.log('error', 'WindowError', msg);
+      } catch(_) {} finally {
+        _inLoggerMirror = false;
+      }
+    });
+    window.addEventListener('unhandledrejection', (evt) => {
+      if (_inLoggerMirror) return;
+      _inLoggerMirror = true;
+      try {
+        const reason = evt?.reason;
+        const msg = reason?.stack || reason?.message || String(reason || 'Unhandled Promise rejection');
+        window.AppLogger?.log('error', 'PromiseReject', msg);
+      } catch(_) {} finally {
+        _inLoggerMirror = false;
+      }
+    });
+  }
+
+  const formatTimestampMs = () => {
+    const d = new Date();
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    const ss = String(d.getSeconds()).padStart(2, '0');
+    const ms = String(d.getMilliseconds()).padStart(3, '0');
+    return `${hh}:${mm}:${ss}.${ms}`;
   };
 
   window.AppLogger = {
     logs: [],
-    maxLogs: 300,
+    maxLogs: 600,
     listeners: new Set(),
     log(level, tag, message, details = null) {
-      const time = new Date().toLocaleTimeString('en-US', { hour12: false });
+      const time = formatTimestampMs();
       const cleanDetails = details ? sanitizePayload(details) : null;
       const entry = { time, level, tag, message, details: cleanDetails };
       this.logs.push(entry);
       if (this.logs.length > this.maxLogs) this.logs.shift();
 
+      const detStr = cleanDetails ? ' ' + (typeof cleanDetails === 'object' ? JSON.stringify(cleanDetails) : String(cleanDetails)) : '';
       if (_telemetryVerbose) {
-        const detailStr = cleanDetails ? (typeof cleanDetails === 'object' ? JSON.stringify(cleanDetails) : String(cleanDetails)) : '';
-        console.log(`[${time}][${tag}] ${message}`, detailStr);
+        console.log(`[${time}][${tag}] ${message}`, detStr);
+      }
+      if (_adbLoggingEnabled && typeof window !== 'undefined' && window.NativeBridge?.adbLog) {
+        try {
+          window.NativeBridge.adbLog(level || 'info', tag || 'App', `${message}${detStr}`, true);
+        } catch(_) {}
       }
 
       if (this.listeners.size > 0) {
         this.listeners.forEach(fn => { try { fn(this.logs); } catch(e) {} });
       }
       if (_telemetryEnabled) {
-        window.sendTelemetry(tag, `[${level.toUpperCase()}] ${message}`, cleanDetails);
+        window.sendTelemetry(tag, `[${String(level || 'info').toUpperCase()}] ${message}`, cleanDetails);
       }
     },
     subscribe(fn) {
@@ -446,7 +530,7 @@
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json().catch(() => ({}));
         setStatus('connected');
-        setStatusMsg(`✅ Connected! Telemetry Server active at ${cleanUrl} (Host: ${data.host || 'PC'})`);
+        setStatusMsg(`Connected! Telemetry Server active at ${cleanUrl} (Host: ${data.host || 'PC'})`);
         if (typeof window !== 'undefined' && typeof window.updateTelemetryConfig === 'function') {
           window.updateTelemetryConfig({ serverUrl: cleanUrl });
         }
@@ -459,7 +543,7 @@
         return { success: true, data };
       } catch (err) {
         setStatus('error');
-        setStatusMsg(`❌ Could not connect to ${cleanUrl}: ${err.message}. Ensure PC and phone are on the same Wi-Fi.`);
+        setStatusMsg(`Could not connect to ${cleanUrl}: ${err.message}. Ensure PC and phone are on the same Wi-Fi.`);
         if (typeof toast === 'function') toast('Connection failed. Check Wi-Fi & URL.', 'error');
         return { success: false, error: err };
       } finally {

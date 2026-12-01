@@ -7,7 +7,7 @@
       console.warn("Global error caught:", event.message, event.filename, event.lineno);
     });
 
-    let VERSION = '8.23.1';
+    let VERSION = '8.23.2';
 
     // Destructure Core App Utilities, Icons, Tooltips, Estimators, Models, and Constants from window
     const {
@@ -1213,7 +1213,7 @@
 
       const [toasts, setToasts] = useState([]);
       const [appVersion, setAppVersion] = useState(VERSION);
-      const [appVersionCode, setAppVersionCode] = useState(8566);
+      const [appVersionCode, setAppVersionCode] = useState(8567);
       const [renameModalNovel, setRenameModalNovel] = useState(null);
       const [newNovelTitleInput, setNewNovelTitleInput] = useState('');
       const [assignWebsiteModalNovel, setAssignWebsiteModalNovel] = useState(null);
@@ -2903,19 +2903,18 @@
               )
             ),
             h(window.AppTabsContainer || AppTabsContainer, appTabProps)
-          ),
-
-        // ── BOTTOM NAV (OmniTrack Floating Liquid-Glass Jelly Navbar) ──
-          h(window.OmniFloatingNav?.LiquidGlassDock || window.LiquidGlassDock || LiquidGlassDock, {
-            activeTab,
-            navItems,
-            onSelectTab: (key) => {
-              navigateToTab(key);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }
-          }),
-          window.OmniQuietStrip ? h(window.OmniQuietStrip) : null
+          )
         ),
+        // ── BOTTOM NAV (OmniTrack Floating Liquid-Glass Jelly Navbar — rendered outside .tl-app so overflow/overlays never clip it) ──
+        h(window.OmniFloatingNav?.LiquidGlassDock || window.LiquidGlassDock || LiquidGlassDock, {
+          activeTab,
+          navItems,
+          onSelectTab: (key) => {
+            navigateToTab(key);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+        }),
+        window.OmniQuietStrip ? h(window.OmniQuietStrip) : null,
 
         // ══════════════════════════════════════════════════════════════════════
         // CONSOLIDATED ROOT MODALS CONTAINER

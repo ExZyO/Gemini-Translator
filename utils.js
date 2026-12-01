@@ -789,19 +789,26 @@ const cleanTranslatedTitle = t => {
 
 const cleanChapterTitle = (t, novelTitle = '') => {
     if (!t) return '';
-    let s = String(t).trim();
+    let s = String(t).replace(/\s+/g, ' ').trim();
+    // 0. Strip trailing NovelFire/reader word-count badges like "[ 1,234 words ]" or "(1234 words)"
+    s = s.replace(/\s*[\[\(]\s*[\d,.]+\s*words?\s*[\]\)]\s*$/i, '').trim();
+
     // 1. Strip website branding suffixes (e.g., " - Novel Fire", " - Novelfire", " [Novel Fire]", etc.)
-    const brandingRegex = /(?:[\(\[]\s*(?:Novel\s*Fire|Novelfire|Novel\s*Buddy|Novelbuddy|Light\s*Novel\s*Pub|Lightnovelpub|Wuxia\s*World|Wuxiaworld|Royal\s*Road|Royalroad|Lnori)\s*[\)\]]|\s*[-|–—:•~]\s*(?:Novel\s*Fire(?:\.net)?|Novelfire(?:\.net)?|Novel\s*Buddy(?:\.com)?|Novelbuddy(?:\.com)?|Light\s*Novel\s*Pub|Lightnovelpub|Lightnovelworld|Wuxia\s*World|Wuxiaworld|Royal\s*Road|Royalroad|Lnori(?:\.com)?|Read\s+Novel\s+Online|Read\s+Free\s+Novel|Free\s+Web\s+Novel|All\s*Novel\s*Updates)(?:\s*[-|–—:•~].*)?)$/i;
+    const brandingRegex = /(?:[\(\[]\s*(?:Novel\s*Fire|Novelfire|Novel\s*Buddy|Novelbuddy|Light\s*Novel\s*Pub|Lightnovelpub|Wuxia\s*World|Wuxiaworld|Royal\s*Road|Royalroad|Lnori)\s*[\)\]]|\s*[-|–—:•~]\s*(?:Novel\s*Fire(?:\.net)?|Novelfire(?:\.net)?|Novel\s*Buddy(?:\.com|\.me)?|Novelbuddy(?:\.com|\.me)?|Light\s*Novel\s*Pub|Lightnovelpub|Lightnovelworld|Wuxia\s*World|Wuxiaworld|Royal\s*Road|Royalroad|Lnori(?:\.com)?|Read\s+Novel\s+Online|Read\s+Free\s+Novel|Free\s+Web\s+Novel|All\s*Novel\s*Updates)(?:\s*[-|–—:•~].*)?)$/i;
     s = s.replace(brandingRegex, '').trim();
     s = s.replace(/\s*[-|–—:•~]\s*$/, '').trim();
 
-    // 2. Strip novel title prefix if provided
+    // 2. Strip novel title prefix (handles both separator punctuation and whitespace-only concatenation from NovelFire H1)
     if (novelTitle) {
-        const cleanNovel = String(novelTitle).replace(brandingRegex, '').trim();
+        const cleanNovel = String(novelTitle).replace(brandingRegex, '').replace(/\s+/g, ' ').trim();
         if (cleanNovel && cleanNovel.length > 2) {
-            const escaped = cleanNovel.replace(/[\^$*+?.()|[\]{}\\]/g, '\\$&');
-            const prefixRegex = new RegExp('^' + escaped + '\\s*[-–—:|~]\\s*', 'i');
-            s = s.replace(prefixRegex, '').trim();
+            const normChars = (v) => String(v || '').replace(/[\u2018\u2019\u201C\u201D]/g, (ch) => (ch === '\u2018' || ch === '\u2019' ? "'" : '"'));
+            const normS = normChars(s);
+            const normN = normChars(cleanNovel);
+            const escaped = normN.replace(/[\^$*+?.()|[\]{}\\]/g, '\\$&');
+            const prefixRegex = new RegExp('^' + escaped + '(?:\\s*[-–—:|~]\\s*|\\s+(?=(?:Chapter|Ch\\.?|Episode|Ep\\.?|Part|Volume|Vol\\.?|Book|Act|Prologue|Epilogue|Interlude|Side\\s*Story)\\b))', 'i');
+            const stripped = normS.replace(prefixRegex, '').trim();
+            if (stripped) s = stripped;
         }
     }
 
@@ -814,6 +821,14 @@ const cleanChapterTitle = (t, novelTitle = '') => {
         if (!/^(?:Volume|Vol\.?|Book)\s*\d+/i.test(s)) {
             s = m[1].trim();
         }
+    }
+
+    // 4. Collapse duplicated chapter numbers (e.g. "Chapter 1 - 1: Subtitle" or "Chapter 12 - Chapter 12: Subtitle")
+    const dupMatch = s.match(/^(Chapter|Ch\.?|Episode|Ep\.?)\s*(\d+(?:\.\d+)?)\s*[-–—:|]\s*(?:(?:Chapter|Ch\.?|Episode|Ep\.?)\s*)?\2(?:\s*[-–—:|]\s*(.*))?$/i);
+    if (dupMatch) {
+        const labelWord = /^ep/i.test(dupMatch[1]) ? 'Episode' : 'Chapter';
+        const sub = (dupMatch[3] || '').trim();
+        s = sub ? `${labelWord} ${dupMatch[2]}: ${sub}` : `${labelWord} ${dupMatch[2]}`;
     }
 
     return s;

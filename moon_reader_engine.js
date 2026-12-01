@@ -1721,12 +1721,16 @@
         if (!targetUrl) return;
         const toast = callbacks.toast || (typeof window !== 'undefined' ? window.toast : console.log);
         const setOngoingEpubModal = callbacks.setOngoingEpubModal || callbacks.onModalState;
-        const srcName = source?.source || source?.name || 'source';
-        if (typeof toast === 'function') toast(`Switching to ${srcName}…`, 'info');
+        let hostLabel = '';
+        try { hostLabel = new URL(targetUrl).hostname.replace(/^www\./, ''); } catch (_) {}
+        const srcName = source?.source || source?.name || hostLabel || 'source';
+        const lockedSourceLabel = hostLabel && !srcName.toLowerCase().includes(hostLabel.toLowerCase()) ? `${srcName} (${hostLabel})` : srcName;
+        if (typeof toast === 'function') toast(`Locked onto ${lockedSourceLabel}`, 'info');
         if (typeof setOngoingEpubModal === 'function') {
           setOngoingEpubModal(prev => prev ? {
             ...prev,
             selectedSource: source,
+            source: lockedSourceLabel,
             sourceUrl: targetUrl,
             showSourceSwitcher: false,
             isScanningToc: false,

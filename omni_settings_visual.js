@@ -770,6 +770,41 @@
           })
         ),
 
+        // Navigation Bar Style selector (Adaptive / Expanded / Compact / Classic)
+        h('div', {
+          style: {
+            padding: '13px 0',
+            borderBottom: '0.6px solid rgba(255, 255, 255, 0.08)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8
+          }
+        },
+          h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } },
+            h('span', { style: { fontSize: 13.5, fontWeight: 600, color: '#F5F5F5' } }, 'Navigation Bar Style'),
+            h('span', { style: { fontSize: 11.5, color: activePalette.accent, textTransform: 'capitalize' } }, prefs.navBarStyle || 'adaptive')
+          ),
+          h('div', { style: { fontSize: 11, color: 'rgba(255,255,255,0.48)' } }, 'Adaptive morphing pill, always expanded, slim compact, or full-width bar'),
+          h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 2 } },
+            [
+              ['adaptive', 'Adaptive'],
+              ['expanded', 'Expanded'],
+              ['compact', 'Compact'],
+              ['classic', 'Classic']
+            ].map(function (opt) {
+              var val = opt[0], lbl = opt[1];
+              var cur = (prefs.navBarStyle || 'adaptive') === val;
+              return h('button', {
+                key: val,
+                type: 'button',
+                className: 'omni-soft-tab' + (cur ? ' active' : ''),
+                'aria-pressed': cur,
+                onClick: function () { setPref('navBarStyle', val); }
+              }, lbl);
+            })
+          )
+        ),
+
         // Navbar Glass Glow switch (top-lip accent aura on floating navbar)
         h('div', {
           style: {

@@ -68,6 +68,18 @@
     var _compact = useState(false);
     var isCompact = _compact[0], setIsCompact = _compact[1];
 
+    var _navStyle = useState(function () {
+      try {
+        if (typeof window !== 'undefined' && window.OmniThemeEngine && typeof window.OmniThemeEngine.getPrefs === 'function') {
+          return window.OmniThemeEngine.getPrefs().navBarStyle || 'adaptive';
+        }
+        return (typeof localStorage !== 'undefined' && localStorage.getItem('omni_navbar_style')) || 'adaptive';
+      } catch (_) {
+        return 'adaptive';
+      }
+    });
+    var navBarStyle = _navStyle[0], setNavBarStyle = _navStyle[1];
+
     var _bodyHidden = useState(false);
     var bodyHidden = _bodyHidden[0], setBodyHidden = _bodyHidden[1];
 
@@ -90,8 +102,35 @@
 
     var count = navItems.length || 5;
     var activeIdx = Math.max(0, navItems.findIndex(function (it) { return it && it[0] === activeTab; }));
+    var isClassic = navBarStyle === 'classic';
+    var effectiveCompact = !isClassic && (navBarStyle === 'compact' || (navBarStyle === 'adaptive' && isCompact));
 
-    // Track pill geometry cleanly for responsive thumb sizing
+    // Sync navBarStyle from OmniThemeEngine live
+    useEffect(function () {
+      function syncStyle(p) {
+        if (p && p.navBarStyle) {
+          setNavBarStyle(p.navBarStyle);
+          return;
+        }
+        try {
+          if (typeof window !== 'undefined' && window.OmniThemeEngine && typeof window.OmniThemeEngine.getPrefs === 'function') {
+            setNavBarStyle(window.OmniThemeEngine.getPrefs().navBarStyle || 'adaptive');
+          }
+        } catch (_) {}
+      }
+      var unsub = null;
+      if (typeof window !== 'undefined' && window.OmniThemeEngine && typeof window.OmniThemeEngine.subscribe === 'function') {
+        unsub = window.OmniThemeEngine.subscribe(syncStyle);
+      }
+      function onEvt(e) { syncStyle(e && e.detail); }
+      if (typeof window !== 'undefined') window.addEventListener('omni-theme-change', onEvt);
+      return function () {
+        if (typeof unsub === 'function') unsub();
+        if (typeof window !== 'undefined') window.removeEventListener('omni-theme-change', onEvt);
+      };
+    }, []);
+
+    // Track pill geometry cleanly for responsive thumb sizing across adaptive/compact/classic switches
     useEffect(function () {
       function measure() {
         if (!pillRef.current) return;
@@ -99,11 +138,25 @@
         if (rect && rect.width > 40) setPillW(rect.width);
       }
       measure();
+      var t1 = setTimeout(measure, 60);
+      var t2 = setTimeout(measure, 260);
+      var ro = null;
+      if (typeof ResizeObserver !== 'undefined' && pillRef.current) {
+        try {
+          ro = new ResizeObserver(measure);
+          ro.observe(pillRef.current);
+        } catch (_) {}
+      }
       window.addEventListener('resize', measure);
-      return function () { window.removeEventListener('resize', measure); };
-    }, [count, activeTab]);
+      return function () {
+        clearTimeout(t1);
+        clearTimeout(t2);
+        if (ro) try { ro.disconnect(); } catch (_) {}
+        window.removeEventListener('resize', measure);
+      };
+    }, [count, activeTab, navBarStyle, effectiveCompact]);
 
-    // Scroll-responsive morph (54px <-> 42px) + always expand near top
+    // Scroll-responsive morph (64px <-> 48px) + always expand near top
     useEffect(function () {
       function getScrollY() {
         var docEl = typeof document !== 'undefined' ? document.documentElement : null;
@@ -153,21 +206,40 @@
       setIsCompact(false);
     }, [activeTab]);
 
-    // Hide navbar automatically when Multi-Select Dock or Fullscreen Reader is active
+    // Hide navbar ONLY when an actual fullscreen reader, EPUB editor, or active multi-select bar is mounted
     useEffect(function () {
-      if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+      if (typeof document === 'undefined') return;
+      function isElVisible(sel) {
+        var el = document.querySelector(sel);
+        if (!el || el.classList.contains('hidden')) return false;
+        var st = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
+        return !st || (st.display !== 'none' && st.visibility !== 'hidden');
+      }
       function syncBodyFlags() {
         var cl = document.body.classList;
-        var hide = cl.contains('is-multi-select') || cl.contains('is-fullscreen-reader') || cl.contains('is-fullscreen-editor');
+        var hasMultiSelect = cl.contains('is-multi-select') && isElVisible('.omni-select-dock');
+        if (cl.contains('is-fullscreen-reader') && !isElVisible('.moon-reader-overlay, #moon-reader-modal, [data-modal="moon-reader"]')) {
+          cl.remove('is-fullscreen-reader');
+        }
+        if (cl.contains('is-fullscreen-editor') && !isElVisible('#epub-editor-overlay, .epub-editor-overlay')) {
+          cl.remove('is-fullscreen-editor');
+        }
+        var hide = hasMultiSelect || cl.contains('is-fullscreen-reader') || cl.contains('is-fullscreen-editor');
         setBodyHidden(hide);
       }
       syncBodyFlags();
-      var obs = new MutationObserver(syncBodyFlags);
-      obs.observe(document.body, { attributes: true, attributeFilter: ['class'] });
-      return function () { obs.disconnect(); };
-    }, []);
+      var obs = typeof MutationObserver !== 'undefined' ? new MutationObserver(syncBodyFlags) : null;
+      if (obs) obs.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+      window.addEventListener('focus', syncBodyFlags);
+      document.addEventListener('visibilitychange', syncBodyFlags);
+      return function () {
+        if (obs) obs.disconnect();
+        window.removeEventListener('focus', syncBodyFlags);
+        document.removeEventListener('visibilitychange', syncBodyFlags);
+      };
+    }, [activeTab]);
 
-    var pad = 4;
+    var pad = isClassic ? 6 : 4;
     var usableW = Math.max(60, pillW - pad * 2);
     var slotW = usableW / count;
     var restingLeft = pad + activeIdx * slotW;
@@ -261,12 +333,13 @@
     var highlightedIdx = drag.active && drag.hoverIdx >= 0 ? drag.hoverIdx : activeIdx;
 
     return h('nav', {
-      className: 'omni-nav-wrap' + (isHidden ? ' is-hidden' : ''),
+      className: 'omni-nav-wrap' + (isClassic ? ' is-classic' : '') + (effectiveCompact ? ' is-compact-wrap' : '') + (isHidden ? ' is-hidden' : ''),
+      'data-nav-style': navBarStyle,
       'aria-label': 'Main navigation'
     },
       h('div', {
         ref: pillRef,
-        className: 'omni-nav-pill' + (isCompact ? ' is-compact' : '') + (drag.active ? ' is-dragging' : ''),
+        className: 'omni-nav-pill' + (effectiveCompact ? ' is-compact' : '') + (isClassic ? ' is-classic' : '') + (drag.active ? ' is-dragging' : ''),
         style: { '--nav-count': count },
         onPointerDown: handlePointerDown,
         onPointerMove: handlePointerMove,
@@ -297,7 +370,7 @@
             onClick: function () { handleItemClick(key, idx); }
           },
             h('span', { className: 'omni-nav-icon' },
-              typeof IconComp === 'function' ? h(IconComp, { size: isCompact ? 20 : 19 }) : null
+              typeof IconComp === 'function' ? h(IconComp, { size: effectiveCompact ? 22 : 21, strokeWidth: isActive ? 2.35 : 1.85 }) : null
             ),
             h('span', { className: 'omni-nav-label' }, label)
           );

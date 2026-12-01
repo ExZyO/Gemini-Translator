@@ -1606,6 +1606,63 @@
             throw new Error('Could not download binary file across network.');
         },
 
+        adbLog: (level = 'INFO', tag = 'App', message = '', writeFile = true) => {
+            const bridge = getBridge();
+            if (bridge && typeof bridge.adbLog === 'function') {
+                try {
+                    bridge.adbLog({
+                        level: String(level || 'INFO').toUpperCase(),
+                        tag: String(tag || 'App'),
+                        message: String(message || ''),
+                        writeFile: Boolean(writeFile)
+                    }).catch(() => {});
+                } catch (_) {}
+            }
+        },
+
+        readProcessLogcat: async (maxLines = 1500) => {
+            const bridge = getBridge();
+            if (bridge && typeof bridge.readProcessLogcat === 'function') {
+                try {
+                    return await bridge.readProcessLogcat({ maxLines: Number(maxLines) || 1500 });
+                } catch (e) {
+                    return { unsupported: false, pid: 0, lines: [], count: 0, error: e?.message || 'Logcat read failed' };
+                }
+            }
+            return { unsupported: true, pid: 0, lines: [], count: 0 };
+        },
+
+        clearProcessLogcat: async () => {
+            const bridge = getBridge();
+            if (bridge && typeof bridge.clearProcessLogcat === 'function') {
+                try {
+                    return await bridge.clearProcessLogcat();
+                } catch (_) {}
+            }
+            return { success: false, unsupported: true };
+        },
+
+        shareDiagnosticsFile: async (text, version = (typeof VERSION !== 'undefined' ? VERSION : '')) => {
+            const bridge = getBridge();
+            if (bridge && typeof bridge.shareDiagnosticsFile === 'function') {
+                return await bridge.shareDiagnosticsFile({ text: String(text || ''), version: String(version || '') });
+            }
+            const stamp = new Date().toISOString().replace(/[:T-]/g, '').slice(0, 14);
+            const fileName = `gemini_diagnostics_${stamp}.txt`;
+            const blob = new Blob([String(text || '')], { type: 'text/plain;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = fileName;
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(() => {
+                try { document.body.removeChild(a); } catch (_) {}
+                try { URL.revokeObjectURL(url); } catch (_) {}
+            }, 600);
+            return { success: true, fileName };
+        },
+
         exitApp: async () => {
             const bridge = getBridge();
             if (bridge && typeof bridge.exitApp === 'function') {

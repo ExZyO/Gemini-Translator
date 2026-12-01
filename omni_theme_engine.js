@@ -40,6 +40,7 @@
     { key: 'themeId', storage: 'omni_theme_id', type: 'string', def: 'WHITE' },
     { key: 'amoledCanvas', storage: 'omni_amoled_canvas', type: 'bool', def: false },
     { key: 'navGlow', storage: 'omni_nav_glow', type: 'bool', def: true },
+    { key: 'navBarStyle', storage: 'omni_navbar_style', type: 'enum', values: ['adaptive', 'expanded', 'compact', 'classic'], def: 'adaptive' },
     { key: 'customHex1', storage: 'omni_custom_hex_1', type: 'hex', def: '#E8C26A' },
     { key: 'customHex2', storage: 'omni_custom_hex_2', type: 'hex', def: '#A855F7' },
     { key: 'libraryLayout', storage: 'omni_library_layout', type: 'enum', values: ['editorial', 'minimal'], def: 'editorial' },
@@ -162,6 +163,7 @@
         docEl.setAttribute('data-omni', 'true');
         docEl.setAttribute('data-omni-amoled', isAmoled ? 'true' : 'false');
         docEl.setAttribute('data-omni-glow', isGlow ? 'true' : 'false');
+        docEl.setAttribute('data-omni-nav-style', prefs.navBarStyle || 'adaptive');
         if (isAmoled) {
           docEl.setAttribute('data-theme', 'amoled');
         } else if (typeof docEl.removeAttribute === 'function') {

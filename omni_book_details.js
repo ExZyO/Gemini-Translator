@@ -674,15 +674,18 @@
           h('div', { className: 'omni-header-actions' },
             h('button', {
               type: 'button',
-              className: `omni-circle-btn translucent ${item.inSavedSpace ? 'active' : ''}`,
-              title: item.inSavedSpace ? 'In Saved Space' : 'Save to Space',
+              className: `omni-circle-btn translucent ${item.inSavedSpace ? 'is-active is-star-active active' : ''}`,
+              title: item.inSavedSpace ? 'Saved to Favorites' : 'Save to Favorites',
+              'aria-pressed': Boolean(item.inSavedSpace),
               onClick: () => {
                 if (toggleNovelSavedSpace) {
+                  const nextSaved = !item.inSavedSpace;
                   toggleNovelSavedSpace(item.id, item);
-                  setLocalNovel(prev => prev ? Object.assign({}, prev, { inSavedSpace: !prev.inSavedSpace }) : prev);
+                  setLocalNovel(prev => prev ? Object.assign({}, prev, { inSavedSpace: nextSaved }) : prev);
+                  toast?.(nextSaved ? 'Saved to Favorites' : 'Removed from Favorites', 'success');
                 }
               }
-            }, ic('Star', 16)),
+            }, ic('Star', 17)),
             h('button', { type: 'button', className: 'omni-circle-btn translucent', title: 'Customize Cover & Banner', onClick: () => setArtworkModalOpen(true) }, ic('Image', 16)),
             h('button', {
               type: 'button',

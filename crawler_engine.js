@@ -126,11 +126,30 @@
     }
   }
 
+  function deriveSourceLabel(url, explicitSource = '') {
+    let host = '';
+    try {
+      host = url ? new URL(url).hostname.replace(/^www\./, '') : '';
+    } catch (_) {}
+    if (explicitSource && host && !explicitSource.toLowerCase().includes(host.toLowerCase())) {
+      return `${explicitSource} (${host})`;
+    }
+    if (explicitSource) return explicitSource;
+    const h = host.toLowerCase();
+    if (h.includes('novelbuddy') || h.includes('novel-buddy')) return `NovelBuddy (${host})`;
+    if (h.includes('novelfull') || h.includes('boxnovel') || h.includes('readnovelfull') || h.includes('freewebnovel') || h.includes('lightnovelpub')) return `NovelFull (${host})`;
+    if (h.includes('novelfire')) return `NovelFire (${host})`;
+    if (h.includes('novelbin') || h.includes('novel-bin') || h.includes('mvlempyr')) return `NovelBin (${host})`;
+    if (h.includes('royalroad')) return `RoyalRoad (${host})`;
+    if (h.includes('lnori')) return `Lnori (${host})`;
+    return host || 'Web';
+  }
+
   /**
    * Start or resume a web novel crawl
    */
   async function startCrawl({ targetUrl, isResume = false, resumeSessionData = null, autoExportEpub = false, options = {}, callbacks = {} } = {}) {
-    const targetSession = resumeSessionData || (isResume ? (options.activeCrawlSession || null) : null);
+    const targetSession = isResume ? (resumeSessionData || options.activeCrawlSession || null) : (resumeSessionData || null);
     const resolvedUrl = (targetUrl || targetSession?.url || targetSession?.sourceUrl || options.webImportUrl || '').trim();
 
     if (!resolvedUrl) {
@@ -138,10 +157,11 @@
       return;
     }
 
+    const activeSourceLabel = deriveSourceLabel(resolvedUrl);
     callbacks.setIsFetchingUrl?.(true);
     callbacks.setIsFetchingPaused?.(false);
     callbacks.setWebImportError?.(null);
-    callbacks.setWebImportStatus?.(isResume ? 'Resuming novel crawl…' : 'Connecting to source…');
+    callbacks.setWebImportStatus?.(isResume ? `Resuming from ${activeSourceLabel}…` : `Connecting to ${activeSourceLabel}…`);
 
     if (typeof window !== 'undefined') {
       window.__scrapeImages = options.scrapeImages !== undefined ? options.scrapeImages : true;
@@ -197,6 +217,7 @@
             id: novelId,
             url: resolvedUrl,
             sourceUrl: resolvedUrl,
+            source: deriveSourceLabel(resolvedUrl, stats.source || targetSession?.source),
             title: customTitle || stats.title || targetSession?.title || 'Web Novel',
             customTitle: customTitle || undefined,
             originalSourceTitle: stats.title || targetSession?.originalSourceTitle || targetSession?.title || undefined,
@@ -300,6 +321,7 @@
 
         data.id = novelId;
         data.sourceUrl = data.sourceUrl || resolvedUrl;
+        data.source = deriveSourceLabel(resolvedUrl, data.source);
         const completedCustomTitle = targetSession?.customTitle ||
           safeGetCustomTitle(options, resolvedUrl) ||
           safeGetCustomTitle(options, novelId) ||
@@ -913,31 +935,24 @@
       addItems(scraperResults);
       addItems(rawPluginResults);
 
-      // If a specific source was requested but yielded 0 results, fall back to searching all sources
-      let fallbackShown = false;
-      if (unifiedResults.length === 0 && sourceOverride !== 'all' && sourceOverride !== 'plugins_only') {
-        try {
-          if (typeof window !== 'undefined' && window.WebNovelImporter?.searchNovels) {
-            const fallbackResults = await window.WebNovelImporter.searchNovels(q || target, 'all', (partial) => {
-              addItems(partial);
-            });
-            if (Array.isArray(fallbackResults) && fallbackResults.length > 0) {
-              addItems(fallbackResults);
-            }
-            if (unifiedResults.length > 0) {
-              callbacks?.onFilterFallback?.('all');
-              safeToast(callbacks, `No results on ${sourceOverride}, but found ${unifiedResults.length} across web novel sources!`, 'info');
-              fallbackShown = true;
-            }
-          }
-        } catch (_) {}
+      // Enforce strict source lock when a specific source was requested (never silently swap to another host)
+      const requestedNorm = (sourceOverride || 'all').replace(/[\s\-_]+/g, '').toLowerCase();
+      if (requestedNorm !== 'all' && requestedNorm !== 'plugins' && requestedNorm !== 'plugins_only') {
+        unifiedResults = unifiedResults.filter(item => {
+          const itemSrc = (item.source || '').replace(/[\s\-_]+/g, '').toLowerCase();
+          return itemSrc === requestedNorm || itemSrc.includes(requestedNorm);
+        });
       }
 
       emitUnified();
       if (unifiedResults.length === 0) {
-        safeToast(callbacks, `No novels found matching "${target}". Try different keywords or browse installed plugins!`, 'info');
-      } else if (!fallbackShown) {
-        safeToast(callbacks, `Found ${unifiedResults.length} novels across supported sources & plugins!`, 'success');
+        if (requestedNorm !== 'all' && requestedNorm !== 'plugins' && requestedNorm !== 'plugins_only') {
+          safeToast(callbacks, `No results found on ${sourceOverride}. Switch to All Sources to search other sites.`, 'warning');
+        } else {
+          safeToast(callbacks, `No novels found matching "${target}". Try different keywords or browse installed plugins!`, 'info');
+        }
+      } else {
+        safeToast(callbacks, requestedNorm !== 'all' ? `Found ${unifiedResults.length} match(es) on ${sourceOverride}.` : `Found ${unifiedResults.length} novels across supported sources & plugins!`, 'success');
       }
       return unifiedResults;
     } catch (e) {

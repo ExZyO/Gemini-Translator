@@ -189,6 +189,7 @@
       if (novelSearchFilter === 'Lnori') return 'ln';
       return 'wn';
     });
+    const [audioSourceFilter, setAudioSourceFilter] = useState('all');
 
     useEffect(() => {
       let active = true;
@@ -413,9 +414,9 @@
     const isLofterUrl = /lofter\.com|127\.net/i.test(webImportUrl || '');
     const isLnoriUrl = /lnori\.(?:org|com)\/(?:series|book)\//i.test(webImportUrl);
     const isWitchCultUrl = /witchculttranslation\.com|rezero/i.test(webImportUrl);
-    const isSwiftAudioDetected = isSwiftAudioMode || /swiftaudiobooks\.com|ipaudio7\.com/i.test(webImportUrl);
-    const isSpecificSwiftAudioBook = /^https?:\/\/(?:www\.)?(?:swiftaudiobooks\.com|ipaudio7\.com)\/[a-z0-9-]+/i.test((webImportUrl || '').trim()) &&
-      !/https?:\/\/(?:www\.)?swiftaudiobooks\.com\/?$/i.test((webImportUrl || '').trim()) &&
+    const isSwiftAudioDetected = isSwiftAudioMode || /swiftaudiobooks\.com|ipaudio7\.com|goldenaudiobooks\.com|bigaudiobooks\.com|findaudiobook\.com|archive\.org\/details\/|librivox\.org/i.test(webImportUrl);
+    const isSpecificSwiftAudioBook = /^https?:\/\/(?:www\.)?(?:swiftaudiobooks\.com|ipaudio7\.com|goldenaudiobooks\.com|bigaudiobooks\.com|findaudiobook\.com|archive\.org\/details)\/[a-z0-9_-]+/i.test((webImportUrl || '').trim()) &&
+      !/^https?:\/\/(?:www\.)?(?:swiftaudiobooks|goldenaudiobooks|bigaudiobooks|findaudiobook)\.com\/?$/i.test((webImportUrl || '').trim()) &&
       !(webImportUrl || '').includes('/?s=');
     const isLnoriNovel = Boolean(
       (activeNovelView?.sourceUrl && /lnori\.(?:org|com)/i.test(activeNovelView.sourceUrl)) ||
@@ -429,6 +430,9 @@
 
     function renderNovelPosterCard(item, idx, extraClass) {
       const isLnori = item.source === 'Lnori' || /lnori\.(?:org|com)/i.test(item.url || '');
+      let hostLabel = '';
+      try { hostLabel = item.url ? new URL(item.url).hostname.replace(/^www\./, '') : ''; } catch (_) {}
+      const sourceBadgeText = item.source || hostLabel || '';
       const onTap = () => {
         setWebImportUrl(item.url);
         if (isLnori) handleLnoriDirectEpubDownload(item.url);
@@ -460,10 +464,10 @@
               color: 'rgba(255,255,255,0.35)'
             }
           }, ic('BookOpen', 26)),
-          item.source && h('div', { className: 'omni-poster-prog-tag' }, item.source)
+          sourceBadgeText && h('div', { className: 'omni-poster-prog-tag' }, sourceBadgeText)
         ),
         h('div', { className: 'omni-poster-title', title: item.title }, item.title),
-        h('div', { className: 'omni-poster-meta' }, item.author ? item.author : (item.chapters || ''))
+        h('div', { className: 'omni-poster-meta' }, [hostLabel, item.author || item.chapters].filter(Boolean).join(' · '))
       );
     }
 
@@ -590,6 +594,12 @@
         }, t.label))
       ),
       h('div', { className: 'omni-soft-tabs', style: { paddingTop: 2, paddingBottom: 8 } },
+        importCategoryTab === 'wn' && novelSearchFilter && novelSearchFilter !== 'all' && h('button', {
+          type: 'button',
+          className: 'omni-soft-tab active',
+          title: 'Locked to selected source. Tap to search all sources.',
+          onClick: () => setNovelSearchFilter('all')
+        }, `Locked: ${novelSearchFilter} ×`),
         h('button', {
           type: 'button',
           className: 'omni-soft-tab',
@@ -842,7 +852,7 @@
               h('div', { className: 'omni-stat-lbl' }, 'Status')
             ),
             h('div', { className: 'omni-stat-cell' },
-              h('div', { className: 'omni-stat-val' }, activeNovelView.source || (isLnoriNovel ? 'Lnori' : 'Web')),
+              h('div', { className: 'omni-stat-val' }, activeNovelView.source || (activeNovelView.sourceUrl ? (() => { try { return new URL(activeNovelView.sourceUrl).hostname.replace(/^www\./, ''); } catch (_) { return 'Web'; } })() : (isLnoriNovel ? 'Lnori' : 'Web'))),
               h('div', { className: 'omni-stat-lbl' }, 'Source')
             )
           ),
@@ -858,8 +868,9 @@
             h('button', { type: 'button', className: 'omni-flat-icon-btn', title: 'Auto-Build Glossary', onClick: () => handleOpenAutoGlossary(activeNovelView) }, ic('Sparkles', 17)),
             h('button', {
               type: 'button',
-              className: `omni-flat-icon-btn ${activeNovelView.inSavedSpace ? 'active' : ''}`,
-              title: activeNovelView.inSavedSpace ? 'In Saved Space' : 'Save to Space',
+              className: `omni-flat-icon-btn ${activeNovelView.inSavedSpace ? 'is-active is-star-active active' : ''}`,
+              title: activeNovelView.inSavedSpace ? 'Saved to Favorites' : 'Save to Favorites',
+              'aria-pressed': Boolean(activeNovelView.inSavedSpace),
               onClick: () => toggleNovelSavedSpace(activeNovelView.id, activeNovelView)
             }, ic('Star', 17)),
             h('button', {
@@ -1092,23 +1103,66 @@
         );
       })(),
 
-      // 8. SwiftAudio Results Grid
-      swiftAudioResults && swiftAudioResults.length > 0 && h('div', { style: { marginTop: 12 } },
-        h('div', { className: 'omni-section-label-row' },
-          h('span', { className: 'omni-section-label' }, `Audiobook Results (${swiftAudioResults.length})`),
-          h('button', { type: 'button', className: 'omni-soft-tab', style: { padding: '3px 8px', fontSize: 11, color: '#F87171' }, onClick: () => setSwiftAudioResults([]) }, 'Clear')
-        ),
-        h('div', { className: 'omni-poster-grid' },
-          swiftAudioResults.map((item, idx) => h('div', { key: idx, className: 'omni-poster-card', onClick: () => handleStartPlayAudiobook(item) },
-            h('div', { className: 'omni-poster-frame' },
-              item.cover ? h('img', { src: item.cover, alt: item.title, referrerPolicy: 'no-referrer' }) : h('div', { style: { width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'rgba(255,255,255,0.4)' } }, ic('Headphones', 28)),
-              h('div', { className: 'omni-poster-prog-tag' }, item.duration || 'Audio')
-            ),
-            h('div', { className: 'omni-poster-title' }, item.title),
-            h('div', { className: 'omni-poster-meta' }, item.author || 'SwiftAudio')
-          ))
-        )
-      ),
+      // 8. Multi-Source Audiobook Results Grid
+      swiftAudioResults && swiftAudioResults.length > 0 && (() => {
+        const filt = (audioSourceFilter || 'all').toLowerCase();
+        const filteredAudio = swiftAudioResults.filter(item => {
+          if (filt === 'all') return true;
+          const cat = (item.category || '').toLowerCase();
+          if (filt === 'modern' || filt === 'classics' || filt === 'swiftaudio') return cat === filt;
+          return (item.source || '').toLowerCase().includes(filt);
+        });
+        const visibleAudio = filteredAudio.length > 0 ? filteredAudio : swiftAudioResults;
+        return h('div', { style: { marginTop: 12 } },
+          h('div', { className: 'omni-section-label-row', style: { flexWrap: 'wrap', gap: 6 } },
+            h('span', { className: 'omni-section-label' }, `Audiobook Results (${filteredAudio.length})`),
+            h('button', { type: 'button', className: 'omni-soft-tab', style: { padding: '3px 8px', fontSize: 11, color: '#F87171' }, onClick: () => setSwiftAudioResults([]) }, 'Clear')
+          ),
+          h('div', { className: 'omni-soft-tabs', style: { paddingBottom: 10 } },
+            [
+              ['all', 'All Sources'],
+              ['modern', 'Modern Mirrors'],
+              ['classics', 'LibriVox / Archive'],
+              ['swiftaudio', 'SwiftAudio']
+            ].map(([cid, clabel]) => h('button', {
+              key: cid,
+              type: 'button',
+              className: `omni-soft-tab ${filt === cid ? 'active' : ''}`,
+              onClick: () => setAudioSourceFilter(cid)
+            }, clabel))
+          ),
+          h('div', { className: 'omni-poster-grid' },
+            visibleAudio.map((item, idx) => h('div', { key: item.url || idx, className: 'omni-poster-card', onClick: () => handleStartPlayAudiobook(item) },
+              h('div', { className: 'omni-poster-frame' },
+                item.cover ? h('img', {
+                  src: item.cover,
+                  alt: item.title,
+                  loading: 'lazy',
+                  referrerPolicy: 'no-referrer',
+                  onError: (e) => {
+                    e.target.style.display = 'none';
+                    if (e.target.nextSibling) e.target.nextSibling.style.display = 'flex';
+                  }
+                }) : null,
+                h('div', {
+                  style: {
+                    display: item.cover ? 'none' : 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    width: '100%',
+                    height: '100%',
+                    background: '#0D0D10',
+                    color: 'rgba(255,255,255,0.4)'
+                  }
+                }, ic('Headphones', 28)),
+                h('div', { className: 'omni-poster-prog-tag' }, item.source || item.duration || 'Audio')
+              ),
+              h('div', { className: 'omni-poster-title', title: item.title }, item.title),
+              h('div', { className: 'omni-poster-meta' }, [item.source, item.author || item.duration].filter(Boolean).join(' · ') || 'Audiobook')
+            ))
+          )
+        );
+      })(),
 
       // 9. Published Book Search Results Grid
       bookSearchResults && bookSearchResults.length > 0 && (() => {

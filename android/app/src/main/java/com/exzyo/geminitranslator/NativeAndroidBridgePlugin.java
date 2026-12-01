@@ -97,8 +97,12 @@ import java.net.HttpURLConnection;
 import java.net.ProtocolException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.Date;
 import java.util.Iterator;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @CapacitorPlugin(name = "NativeAndroidBridge")
 public class NativeAndroidBridgePlugin extends Plugin {
@@ -4617,6 +4621,241 @@ public class NativeAndroidBridgePlugin extends Plugin {
         } catch (Exception e) {
             call.reject("Failed to toggle immersive mode: " + e.getMessage());
         }
+    }
+
+    private static final Object LOG_FILE_LOCK = new Object();
+    private static final long MAX_DIAG_LOG_BYTES = 1024L * 1024L;
+    private static final Pattern THREADTIME_LOG_PATTERN = Pattern.compile(
+            "^(\\d{2}-\\d{2}\\s+\\d{2}:\\d{2}:\\d{2}\\.\\d{3})\\s+\\d+\\s+\\d+\\s+([VDIWEFA])\\s+([^:]+):\\s*(.*)$"
+    );
+    private static final Pattern AUTH_HEADER_SECRET = Pattern.compile("(?i)(Authorization\\s*:\\s*(?:Bearer|Token|Basic)\\s+)([^\\s\\r\\n]+)");
+    private static final Pattern BEARER_TOKEN_SECRET = Pattern.compile("(?i)\\b(Bearer|Token)\\s+[A-Za-z0-9._~+/=-]{12,}");
+    private static final Pattern GEMINI_KEY_SECRET = Pattern.compile("AIzaSy[A-Za-z0-9_-]{33}");
+    private static final Pattern JSON_SECRET = Pattern.compile("(?i)(\"?(?:access_token|refresh_token|id_token|client_secret|session_id|api_key|apikey|password|token)\"?\\s*[:=]\\s*\"?)([^\"&,\\s\\}\\]]+)(\"?)");
+
+    public static String sanitizeLogText(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        String cleaned = GEMINI_KEY_SECRET.matcher(raw).replaceAll("AIzaSy***");
+        cleaned = AUTH_HEADER_SECRET.matcher(cleaned).replaceAll("$1[REDACTED]");
+        cleaned = BEARER_TOKEN_SECRET.matcher(cleaned).replaceAll("$1 [REDACTED]");
+        cleaned = JSON_SECRET.matcher(cleaned).replaceAll("$1[REDACTED]$3");
+        return cleaned;
+    }
+
+    private static void logChunkedToLogcat(String levelUpper, String tag, String msg) {
+        String safeTag = "GeminiTL-" + (tag == null || tag.trim().isEmpty() ? "App" : tag.trim().replaceAll("[^A-Za-z0-9_.-]", "_"));
+        if (safeTag.length() > 48) safeTag = safeTag.substring(0, 48);
+        String text = msg == null ? "" : msg;
+        final int chunkSize = 3500;
+        int len = text.length();
+        int offset = 0;
+        do {
+            int end = Math.min(len, offset + chunkSize);
+            String part = text.substring(offset, end);
+            if ("ERROR".equals(levelUpper) || "E".equals(levelUpper)) Log.e(safeTag, part);
+            else if ("WARN".equals(levelUpper) || "W".equals(levelUpper)) Log.w(safeTag, part);
+            else if ("DEBUG".equals(levelUpper) || "D".equals(levelUpper)) Log.d(safeTag, part);
+            else Log.i(safeTag, part);
+            offset = end;
+        } while (offset < len);
+    }
+
+    public static void appendDiagnosticsLine(Context ctx, String level, String tag, String message) {
+        String lvl = level == null ? "INFO" : level.trim().toUpperCase(Locale.US);
+        String cleanTag = tag == null || tag.trim().isEmpty() ? "APP" : tag.trim();
+        String safeMsg = sanitizeLogText(message == null ? "" : message);
+        logChunkedToLogcat(lvl, cleanTag, safeMsg);
+        if (ctx == null) return;
+        try {
+            File file = new File(ctx.getFilesDir(), "gemini_diagnostics.log");
+            String stamp = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(new Date());
+            String line = "[" + stamp + "] [" + lvl + "] [" + cleanTag + "] " + safeMsg + "\n";
+            synchronized (LOG_FILE_LOCK) {
+                if (file.exists() && file.length() > MAX_DIAG_LOG_BYTES) {
+                    byte[] existing = new byte[(int) Math.min(file.length(), MAX_DIAG_LOG_BYTES)];
+                    try (FileInputStream fis = new FileInputStream(file)) {
+                        int read = fis.read(existing);
+                        int start = Math.max(0, read - (512 * 1024));
+                        try (FileOutputStream trimOut = new FileOutputStream(file, false)) {
+                            trimOut.write(existing, start, Math.max(0, read - start));
+                        }
+                    }
+                }
+                try (FileOutputStream fos = new FileOutputStream(file, true)) {
+                    fos.write(line.getBytes(StandardCharsets.UTF_8));
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    @PluginMethod
+    public void adbLog(PluginCall call) {
+        String level = call.getString("level", "INFO");
+        String tag = call.getString("tag", "App");
+        String message = call.getString("message", "");
+        boolean writeFile = call.getBoolean("writeFile", true);
+        if (writeFile) {
+            appendDiagnosticsLine(getContext(), level, tag, message);
+        } else {
+            logChunkedToLogcat(level == null ? "INFO" : level.trim().toUpperCase(Locale.US), tag, sanitizeLogText(message));
+        }
+        JSObject ret = new JSObject();
+        ret.put("success", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void readProcessLogcat(PluginCall call) {
+        int requestedMax = call.getInt("maxLines", 1500);
+        final int maxLines = Math.max(100, Math.min(3000, requestedMax));
+        new Thread(() -> {
+            int pid = android.os.Process.myPid();
+            List<String> rawLines = execLogcatCommand(new String[]{"logcat", "-d", "-v", "threadtime", "--pid=" + pid}, maxLines);
+            if (rawLines.isEmpty()) {
+                rawLines = execLogcatCommand(new String[]{"logcat", "-d", "-v", "threadtime", "-t", String.valueOf(maxLines)}, maxLines);
+            }
+            JSArray out = new JSArray();
+            String lastLevel = "D";
+            String lastTag = "System";
+            for (String line : rawLines) {
+                Matcher m = THREADTIME_LOG_PATTERN.matcher(line);
+                JSObject item = new JSObject();
+                if (m.find()) {
+                    String fullTs = m.group(1);
+                    int spIdx = fullTs.indexOf(' ');
+                    String ts = spIdx >= 0 ? fullTs.substring(spIdx + 1) : fullTs;
+                    String lvl = m.group(2) != null && !m.group(2).isEmpty() ? m.group(2) : "D";
+                    String t = m.group(3) != null ? m.group(3).trim() : "System";
+                    String msg = sanitizeLogText(m.group(4));
+                    lastLevel = lvl;
+                    lastTag = t;
+                    item.put("timestamp", ts);
+                    item.put("level", lvl);
+                    item.put("tag", t);
+                    item.put("message", msg);
+                    item.put("raw", sanitizeLogText(line));
+                } else {
+                    item.put("timestamp", "");
+                    item.put("level", lastLevel);
+                    item.put("tag", lastTag);
+                    String safeLine = sanitizeLogText(line);
+                    item.put("message", safeLine);
+                    item.put("raw", safeLine);
+                }
+                out.put(item);
+            }
+            JSObject ret = new JSObject();
+            ret.put("pid", pid);
+            ret.put("lines", out);
+            ret.put("count", rawLines.size());
+            call.resolve(ret);
+        }, "GeminiLogcatReader").start();
+    }
+
+    private List<String> execLogcatCommand(String[] cmd, int maxLines) {
+        java.lang.Process proc = null;
+        try {
+            proc = Runtime.getRuntime().exec(cmd);
+            ArrayDeque<String> tail = new ArrayDeque<>(maxLines + 8);
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    if (!line.trim().isEmpty()) {
+                        if (tail.size() >= maxLines) tail.removeFirst();
+                        tail.addLast(line);
+                    }
+                }
+            }
+            return new ArrayList<>(tail);
+        } catch (Exception e) {
+            return new ArrayList<>();
+        } finally {
+            if (proc != null) {
+                try { proc.destroy(); } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    @PluginMethod
+    public void clearProcessLogcat(PluginCall call) {
+        new Thread(() -> {
+            java.lang.Process proc = null;
+            try {
+                proc = Runtime.getRuntime().exec(new String[]{"logcat", "-c"});
+                proc.waitFor();
+            } catch (Exception ignored) {
+            } finally {
+                if (proc != null) {
+                    try { proc.destroy(); } catch (Exception ignored) {}
+                }
+            }
+            try {
+                Context ctx = getContext();
+                if (ctx != null) {
+                    File file = new File(ctx.getFilesDir(), "gemini_diagnostics.log");
+                    synchronized (LOG_FILE_LOCK) {
+                        try (FileOutputStream fos = new FileOutputStream(file, false)) {
+                            fos.write(new byte[0]);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+            JSObject ret = new JSObject();
+            ret.put("success", true);
+            call.resolve(ret);
+        }, "GeminiLogcatClear").start();
+    }
+
+    @PluginMethod
+    public void shareDiagnosticsFile(PluginCall call) {
+        String text = call.getString("text", "");
+        String version = call.getString("version", "");
+        if (text == null || text.trim().isEmpty()) {
+            call.reject("No logs to share");
+            return;
+        }
+        new Thread(() -> {
+            try {
+                Context ctx = getContext();
+                if (ctx == null) {
+                    call.reject("Context unavailable");
+                    return;
+                }
+                File logsDir = new File(ctx.getCacheDir(), "diagnostics");
+                if (!logsDir.exists()) logsDir.mkdirs();
+                File[] oldFiles = logsDir.listFiles();
+                if (oldFiles != null && oldFiles.length > 3) {
+                    java.util.Arrays.sort(oldFiles, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+                    for (int i = 3; i < oldFiles.length; i++) {
+                        try { oldFiles[i].delete(); } catch (Exception ignored) {}
+                    }
+                }
+                String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+                String fileName = "gemini_diagnostics_" + stamp + ".txt";
+                File outFile = new File(logsDir, fileName);
+                try (FileOutputStream fos = new FileOutputStream(outFile, false)) {
+                    fos.write(sanitizeLogText(text).getBytes(StandardCharsets.UTF_8));
+                }
+                Uri uri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", outFile);
+                Intent sendIntent = new Intent(Intent.ACTION_SEND);
+                sendIntent.setType("text/plain");
+                sendIntent.putExtra(Intent.EXTRA_STREAM, uri);
+                sendIntent.putExtra(Intent.EXTRA_SUBJECT, "Gemini Translator Diagnostics" + (version != null && !version.isEmpty() ? " (v" + version + ")" : ""));
+                sendIntent.setClipData(ClipData.newRawUri("Gemini Diagnostics", uri));
+                sendIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                Intent chooser = Intent.createChooser(sendIntent, "Share Gemini Diagnostics");
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(chooser);
+
+                JSObject ret = new JSObject();
+                ret.put("success", true);
+                ret.put("fileName", fileName);
+                call.resolve(ret);
+            } catch (Exception e) {
+                Log.e(TAG, "Failed to share diagnostics file: " + e.getMessage(), e);
+                call.reject("Failed to share diagnostics: " + e.getMessage());
+            }
+        }, "GeminiDiagShare").start();
     }
 
     public static class OpdsServer {

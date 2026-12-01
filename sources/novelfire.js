@@ -104,13 +104,29 @@
       const html = await fetchHtml(chapterUrl, { headers: nfHeaders });
       const doc = new DOMParser().parseFromString(html, 'text/html');
 
-      const title = this.decodeHtml(doc.querySelector('h1.chapter-title, h1, .chapter-name')?.textContent?.trim() || options.title || 'Chapter');
+      const rawNovelTitle = this.decodeHtml(doc.querySelector('a.booktitle, .booktitle')?.textContent?.trim() || options.novelTitle || '');
+      const h1El = doc.querySelector('h1.chapter-title, h1');
+      let titleText = doc.querySelector('span.chapter-title, .chapter-title, .chapter-name')?.textContent?.trim() || '';
+      if (!titleText && h1El) {
+        const h1Clone = h1El.cloneNode(true);
+        h1Clone.querySelectorAll('.booktitle, .words, small, span[hidden]').forEach(el => el.remove());
+        titleText = h1Clone.textContent?.trim() || '';
+      }
+      const rawTitle = this.decodeHtml(titleText || options.title || 'Chapter');
+      const title = (typeof window !== 'undefined' && typeof window.cleanChapterTitle === 'function')
+        ? window.cleanChapterTitle(rawTitle, rawNovelTitle)
+        : rawTitle;
       const contentEl = doc.querySelector('.d-chapter-content, #chapter-container, #chapter-article, div#content, .chapter-content, #chapter-content, .content-inner') || doc.body;
 
-      // Strip ad banners, comments, scripts, and promotional elements
+      // Strip ad banners, comments, scripts, and duplicated opening heading lines
       contentEl.querySelectorAll('script, style, iframe, .ads, .ad, .ad-container, [id*="ad_"], .chapter-nav, .cmt, .box-notice, .chapternav, .nf-ads, #chapter-nav').forEach(el => el.remove());
-      if (contentEl.firstElementChild && /^\s*chapter\s+\d+/i.test(contentEl.firstElementChild.textContent.trim())) {
-        contentEl.firstElementChild.remove();
+      for (let hi = 0; hi < 2 && contentEl.firstElementChild; hi++) {
+        const firstTxt = (contentEl.firstElementChild.textContent || '').replace(/\s+/g, ' ').trim();
+        if (/^(?:chapter|ch\.?)\s*\d+/i.test(firstTxt) || (rawNovelTitle && firstTxt.toLowerCase().startsWith(rawNovelTitle.toLowerCase()) && /\bchapter\s*\d+/i.test(firstTxt))) {
+          contentEl.firstElementChild.remove();
+        } else {
+          break;
+        }
       }
 
       const cleanHtmlFn = (window.WebNovelImporter && window.WebNovelImporter.cleanChapterHtmlWithImages) || null;

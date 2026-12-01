@@ -7,11 +7,31 @@ import android.os.Bundle;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
+    private static volatile boolean crashHandlerInstalled = false;
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(NativeAndroidBridgePlugin.class);
         registerPlugin(NativeEpubMergerPlugin.class);
         super.onCreate(savedInstanceState);
+
+        if (!crashHandlerInstalled) {
+            crashHandlerInstalled = true;
+            final Thread.UncaughtExceptionHandler origHandler = Thread.getDefaultUncaughtExceptionHandler();
+            Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+                try {
+                    String stack = android.util.Log.getStackTraceString(throwable);
+                    NativeAndroidBridgePlugin.appendDiagnosticsLine(
+                        getApplicationContext(),
+                        "ERROR",
+                        "FATAL_CRASH",
+                        "Uncaught exception on thread " + (thread != null ? thread.getName() : "unknown") + ": " +
+                            (throwable != null ? throwable.getMessage() : "") + (stack != null && !stack.isEmpty() ? "\n" + stack : "")
+                    );
+                } catch (Throwable ignored) {}
+                if (origHandler != null) origHandler.uncaughtException(thread, throwable);
+            });
+        }
 
         // Ensure edge-to-edge layout and cutout short edges so WebView never letterboxes into a gray bar
         try {
