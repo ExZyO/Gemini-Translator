@@ -365,7 +365,7 @@ body {
   background: var(--void, #0d1117);
   color: var(--paper);
   overflow-x: clip;
-  padding-bottom: calc(110px + env(safe-area-inset-bottom, 24px));
+  padding-bottom: calc(110px + var(--safe-bottom, env(safe-area-inset-bottom, 24px)));
 }
 .tl-wrap {
   max-width: 780px;
@@ -760,7 +760,7 @@ textarea:focus, input:focus, select:focus { outline: none; border-color: var(--i
 /* ── Bottom Nav (Nuvio Dynamic Island & iOS Liquid Sliding Glass Dock) ── */
 .bottomnav {
   position: fixed;
-  bottom: max(16px, env(safe-area-inset-bottom, 16px));
+  bottom: max(16px, var(--safe-bottom, env(safe-area-inset-bottom, 16px)));
   left: 16px;
   right: 16px;
   max-width: 480px;
@@ -1018,7 +1018,7 @@ html.light .nav-item.active .nav-label, [data-theme="light"] .nav-item.active .n
 .swift-mini-player {
   position: fixed;
   bottom: 96px;
-  bottom: calc(88px + env(safe-area-inset-bottom, 16px));
+  bottom: calc(88px + var(--safe-bottom, env(safe-area-inset-bottom, 16px)));
   left: 16px;
   right: 16px;
   max-width: 480px;
@@ -1041,7 +1041,7 @@ html.light .nav-item.active .nav-label, [data-theme="light"] .nav-item.active .n
 /* ── Toast / confirm ── */
 .toast-wrap { 
   position: fixed; 
-  top: max(16px, env(safe-area-inset-top)); 
+  top: max(16px, var(--safe-top, env(safe-area-inset-top, 0px))); 
   bottom: auto; 
   left: 50%; 
   transform: translateX(-50%); 
@@ -1055,7 +1055,7 @@ html.light .nav-item.active .nav-label, [data-theme="light"] .nav-item.active .n
 }
 .toast-wrap.toast-wrap-bottom {
   top: auto;
-  bottom: max(78px, calc(env(safe-area-inset-bottom) + 78px));
+  bottom: max(78px, calc(var(--safe-bottom, env(safe-area-inset-bottom, 0px)) + 78px));
   flex-direction: column-reverse;
 }
 .toast { 
@@ -1826,7 +1826,7 @@ html.light .nav-item.active .nav-label, [data-theme="light"] .nav-item.active .n
   justify-content: space-between;
   gap: 12px;
   flex-shrink: 0;
-  padding-bottom: max(16px, env(safe-area-inset-bottom, 16px));
+  padding-bottom: max(16px, var(--safe-bottom, env(safe-area-inset-bottom, 16px)));
 }
 .stu-modal-title-input {
   flex: 1;
@@ -2013,7 +2013,7 @@ html.light .nav-item.active .nav-label, [data-theme="light"] .nav-item.active .n
     border-bottom: none;
     border-left: none;
     border-right: none;
-    padding-bottom: env(safe-area-inset-bottom, 16px);
+    padding-bottom: var(--safe-bottom, env(safe-area-inset-bottom, 16px));
   }
   .modal-hd {
     padding: 16px 20px 12px;
@@ -2034,11 +2034,11 @@ html.light .nav-item.active .nav-label, [data-theme="light"] .nav-item.active .n
     border-bottom: none !important;
     border-left: none !important;
     border-right: none !important;
-    padding-bottom: env(safe-area-inset-bottom, 16px);
+    padding-bottom: var(--safe-bottom, env(safe-area-inset-bottom, 16px));
   }
   .sheet {
     animation: sheetSlideUp 0.24s cubic-bezier(0.16, 1, 0.3, 1);
-    padding-bottom: max(32px, env(safe-area-inset-bottom, 24px));
+    padding-bottom: max(32px, var(--safe-bottom, env(safe-area-inset-bottom, 24px)));
     border-radius: 22px 22px 0 0;
   }
   .confirm-box {

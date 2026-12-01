@@ -7,7 +7,7 @@
       console.warn("Global error caught:", event.message, event.filename, event.lineno);
     });
 
-    let VERSION = '8.23.2';
+    let VERSION = '8.23.3';
 
     // Destructure Core App Utilities, Icons, Tooltips, Estimators, Models, and Constants from window
     const {
@@ -420,11 +420,12 @@
       const handleClearScopedBooks = (books, scope) => window.LibraryEngine?.Controller?.clearScoped(books, scope, { setWebImportHistory, loadTrashCount, handleRestoreSnapshot, toast });
       const handleClearSavedSpace = (books) => window.LibraryEngine?.Controller?.clearSavedSpace(books, toggleNovelSavedSpace, toast);
       const clearAllNovelHistory = () => window.LibraryEngine?.Controller?.clearAll(webImportHistory, { setWebImportHistory, loadTrashCount, handleRestoreSnapshot, toast });
-      const handleRestoreNovel = (id) => window.LibraryEngine?.Controller?.restoreNovel(id, { setWebImportHistory, loadTrashCount, toast });
-      const handleRestoreSnapshot = (snapshot) => window.LibraryEngine?.Controller?.restoreSnapshot(snapshot, { setWebImportHistory, loadTrashCount, toast });
-      const handleRestoreAllTrash = () => window.LibraryEngine?.Controller?.restoreAll({ setWebImportHistory, loadTrashCount }, toast);
-      const handlePermanentDelete = (id) => window.LibraryEngine?.Controller?.permanentDelete(id, { loadTrashCount, toast });
-      const handleEmptyTrash = () => window.LibraryEngine?.Controller?.emptyTrash({ loadTrashCount, toast });
+      const refreshTrashView = () => loadTrashCount(true);
+      const handleRestoreNovel = (id) => window.LibraryEngine?.Controller?.restoreNovel(id, { setWebImportHistory, loadTrashCount: refreshTrashView, toast });
+      const handleRestoreSnapshot = (snapshot) => window.LibraryEngine?.Controller?.restoreSnapshot(snapshot, { setWebImportHistory, loadTrashCount: refreshTrashView, toast });
+      const handleRestoreAllTrash = () => window.LibraryEngine?.Controller?.restoreAll({ setWebImportHistory, loadTrashCount: refreshTrashView }, toast);
+      const handlePermanentDelete = (id) => window.LibraryEngine?.Controller?.permanentDelete(id, { loadTrashCount: refreshTrashView, toast });
+      const handleEmptyTrash = () => window.LibraryEngine?.Controller?.emptyTrash({ loadTrashCount: refreshTrashView, toast });
       const handleRestoreFromEpubFiles = (e) => {
         const fileList = e?.target?.files ? Array.from(e.target.files) : (Array.isArray(e) ? e : []);
         const ctrl = window.LibraryEngine?.Controller;
@@ -1213,7 +1214,7 @@
 
       const [toasts, setToasts] = useState([]);
       const [appVersion, setAppVersion] = useState(VERSION);
-      const [appVersionCode, setAppVersionCode] = useState(8567);
+      const [appVersionCode, setAppVersionCode] = useState(8568);
       const [renameModalNovel, setRenameModalNovel] = useState(null);
       const [newNovelTitleInput, setNewNovelTitleInput] = useState('');
       const [assignWebsiteModalNovel, setAssignWebsiteModalNovel] = useState(null);
@@ -2816,7 +2817,7 @@
         h('div', { className: 'tl-app' },
 
           // ── UPDATE BANNER (Visible only when update exists or compiling) ──
-          availableUpdate && h('div', { className: 'tl-wrap', style: { paddingTop: 'calc(env(safe-area-inset-top, 10px) + 12px)', paddingBottom: 0 } },
+          availableUpdate && h('div', { className: 'tl-wrap', style: { paddingTop: 'calc(var(--safe-top, env(safe-area-inset-top, 10px)) + 12px)', paddingBottom: 0 } },
             h('div', { className: 'omni-hairline-row', style: { borderTop: '0.6px solid var(--omni-hairline)', flexWrap: 'wrap', gap: 10 } },
               h('div', { style: { flex: 1, minWidth: 180 } },
                 h('div', { style: { fontWeight: 700, fontSize: 13, color: '#F5F5F5', display: 'flex', alignItems: 'center', gap: 6 } },
@@ -2933,7 +2934,8 @@
           MoonReaderModal, readerOpen, setReaderOpen, assembledText, getExportChapters,
           readerChapterIdx, setReaderChapterIdx, readerTheme, setReaderTheme, readerFont,
           setReaderFont, readerFontSize, setFontSize: setReaderFontSize, tgtLang,
-          readerNovelId, readerNovelTitle, readerChapters, setReaderChapters, handleRunConsistencyCheck,
+          readerNovelId, setReaderNovelId, readerNovelTitle, setReaderNovelTitle, readerChapters, setReaderChapters, handleRunConsistencyCheck,
+          geminiModel, deepseekModel, customModel, useCustomModel, concurrency, chunkSizePreset, enableStreaming, enableThinking, strictModel, customInstructions, savedGlossaries,
           handleOpenActiveQaModal, handleOpenDiffModal, handleTranslateSingleChapter, handleDownloadEPUB,
           activeBookMenuNovel, setActiveBookMenuNovel, activeNovelRecord, setActiveNovelRecord,
           currentDocTitle, setCurrentDocTitle, setInputText, setChapters, setTranslatedChapters, setAssembledText, setFileName,

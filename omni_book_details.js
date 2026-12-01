@@ -436,6 +436,14 @@
       return () => { cancelled = true; };
     }, [novel]);
 
+    useEffect(() => {
+      if (!novel || typeof window === 'undefined' || !window.OmniBackStack?.push) return undefined;
+      return window.OmniBackStack.push('book-details-screen', () => {
+        if (typeof onClose === 'function') onClose();
+        return true;
+      });
+    }, [novel, onClose]);
+
     const item = localNovel || novel;
     const mergedBook = Object.assign({}, item, fullNovel || {});
     const isTrans = !!mergedBook.isTranslated || (mergedBook.title || '').includes('(Translated)');
@@ -757,14 +765,14 @@
             )
           ),
 
-          // Primary 8px Continue CTA + 4-Column 6px Rectangular Tool Row
-          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, margin: '10px 0 8px' } },
+          // Primary 48px Continue CTA + 4-Column Rectangular Tool Row
+          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10, margin: '12px 0 10px' } },
             h('button', {
               type: 'button',
               className: 'omni-flat-cta',
-              style: { width: '100%' },
+              style: { width: '100%', minHeight: 48, height: 48, fontSize: 14.5 },
               onClick: () => ensureAndOpenReader(resumeIdx)
-            }, ic('Play', 14), pct > 0 || resumeIdx > 0 ? `Continue · Chapter ${resumeIdx + 1}` : 'Start Reading'),
+            }, ic('Play', 16), pct > 0 || resumeIdx > 0 ? `Continue · Chapter ${resumeIdx + 1}` : 'Start Reading'),
             h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6 } },
               h('button', {
                 type: 'button',

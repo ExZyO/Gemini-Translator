@@ -8,6 +8,28 @@ import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
     private static volatile boolean crashHandlerInstalled = false;
+    private volatile int lastTopInsetDp = 0;
+    private volatile int lastBottomInsetDp = 0;
+
+    private void injectSafeAreaInsets() {
+        try {
+            if (bridge == null || bridge.getWebView() == null) return;
+            final int top = lastTopInsetDp;
+            final int bottom = lastBottomInsetDp;
+            final String js = "(function(){try{" +
+                "var d=document.documentElement;" +
+                "if(d&&d.style){d.style.setProperty('--safe-top','" + top + "px');d.style.setProperty('--safe-bottom','" + bottom + "px');}" +
+                "window.__androidSafeInsets={top:" + top + ",bottom:" + bottom + "};" +
+                "}catch(e){}})();";
+            bridge.getWebView().post(() -> {
+                try {
+                    if (bridge != null && bridge.getWebView() != null) {
+                        bridge.getWebView().evaluateJavascript(js, null);
+                    }
+                } catch (Exception ignored) {}
+            });
+        } catch (Exception ignored) {}
+    }
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -33,7 +55,7 @@ public class MainActivity extends BridgeActivity {
             });
         }
 
-        // Ensure edge-to-edge layout and cutout short edges so WebView never letterboxes into a gray bar
+        // Ensure edge-to-edge layout and inject exact system status bar + cutout safe-area insets into CSS
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
@@ -43,6 +65,28 @@ public class MainActivity extends BridgeActivity {
             androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
             getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);
             getWindow().getDecorView().setBackgroundColor(android.graphics.Color.parseColor("#030712"));
+            new androidx.core.view.WindowInsetsControllerCompat(getWindow(), getWindow().getDecorView()).setAppearanceLightStatusBars(false);
+            androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(getWindow().getDecorView(), (v, windowInsets) -> {
+                try {
+                    androidx.core.graphics.Insets sys = windowInsets.getInsets(
+                        androidx.core.view.WindowInsetsCompat.Type.statusBars() | androidx.core.view.WindowInsetsCompat.Type.displayCutout()
+                    );
+                    androidx.core.graphics.Insets nav = windowInsets.getInsets(
+                        androidx.core.view.WindowInsetsCompat.Type.navigationBars()
+                    );
+                    float density = getResources().getDisplayMetrics().density;
+                    if (density <= 0f) density = 1f;
+                    lastTopInsetDp = Math.max(0, Math.round(sys.top / density));
+                    lastBottomInsetDp = Math.max(0, Math.round(nav.bottom / density));
+                    injectSafeAreaInsets();
+                } catch (Exception ignored) {}
+                return windowInsets;
+            });
+            androidx.core.view.ViewCompat.requestApplyInsets(getWindow().getDecorView());
+            if (bridge != null && bridge.getWebView() != null) {
+                bridge.getWebView().postDelayed(this::injectSafeAreaInsets, 350);
+                bridge.getWebView().postDelayed(this::injectSafeAreaInsets, 1200);
+            }
         } catch (Exception ignored) {}
 
         // Enable Chrome remote debugging and verbose adb console output
@@ -206,24 +250,9 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
-    public void onBackPressed() {
-        if (bridge != null && bridge.getWebView() != null) {
-            bridge.getWebView().evaluateJavascript(
-                "(function() {" +
-                "  if (window.NavigationEngine && typeof window.NavigationEngine.handleHardwareBack === 'function') {" +
-                "    return window.NavigationEngine.handleHardwareBack() ? 'true' : 'false';" +
-                "  }" +
-                "  return 'false';" +
-                "})()",
-                value -> {
-                    if (value == null || "\"false\"".equals(value) || "false".equals(value) || "null".equals(value)) {
-                        runOnUiThread(() -> MainActivity.super.onBackPressed());
-                    }
-                }
-            );
-            return;
-        }
-        super.onBackPressed();
+    public void onResume() {
+        super.onResume();
+        injectSafeAreaInsets();
     }
 
     @Override

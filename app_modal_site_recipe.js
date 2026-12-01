@@ -414,7 +414,7 @@
             selection && h('div', {
                 key: 'bottombar',
                 style: {
-                    padding: '10px 16px calc(10px + env(safe-area-inset-bottom, 0px))',
+                    padding: '10px 16px calc(10px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)))',
                     background: 'var(--p-surface, #1A1D24)',
                     borderTop: '1px solid var(--p-hairline)',
                     display: 'flex',
@@ -834,7 +834,7 @@
                     overflowX: 'hidden',
                     WebkitOverflowScrolling: 'touch',
                     overscrollBehavior: 'contain',
-                    paddingBottom: 'calc(56px + env(safe-area-inset-bottom, 24px))'
+                    paddingBottom: 'calc(56px + var(--safe-bottom, env(safe-area-inset-bottom, 24px)))'
                 }
             }, [
                 // Quiet inline notice strip
@@ -1223,7 +1223,7 @@
             }, [
                 h('div', {
                     className: 'omni-sheet',
-                    style: { padding: '12px 20px calc(24px + env(safe-area-inset-bottom, 0px))' },
+                    style: { padding: '12px 20px calc(24px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)))' },
                     onClick: (e) => e.stopPropagation()
                 }, [
                     h('div', { className: 'p-sheet-handle' }),

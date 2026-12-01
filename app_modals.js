@@ -171,7 +171,7 @@
         color: 'var(--p-ink, #F5F6F8)',
         display: 'flex',
         flexDirection: 'column',
-        padding: 'max(12px, env(safe-area-inset-top, 12px)) 16px max(14px, env(safe-area-inset-bottom, 14px))',
+        padding: 'max(12px, var(--safe-top, env(safe-area-inset-top, 12px))) 16px max(14px, var(--safe-bottom, env(safe-area-inset-bottom, 14px)))',
         gap: 10
       }
     },
@@ -489,7 +489,7 @@
         width: '100%',
         height: '100%',
         background: 'var(--p-canvas, #111318)',
-        padding: 'max(12px, env(safe-area-inset-top, 12px)) 16px max(14px, env(safe-area-inset-bottom, 14px))',
+        padding: 'max(12px, var(--safe-top, env(safe-area-inset-top, 12px))) 16px max(14px, var(--safe-bottom, env(safe-area-inset-bottom, 14px)))',
         gap: 10
       }
     },
@@ -2210,6 +2210,15 @@
       modalCallback,
       setModalCallback
     } = props || {};
+    const ReactObj = typeof React !== 'undefined' ? React : (typeof window !== 'undefined' ? window.React : null);
+    ReactObj?.useEffect?.(() => {
+      if (!showModal || typeof window === 'undefined' || !window.OmniBackStack?.push) return undefined;
+      return window.OmniBackStack.push('confirm-dialog', () => {
+        if (typeof setShowModal === 'function') setShowModal(false);
+        if (typeof setModalCallback === 'function') setModalCallback(null);
+        return true;
+      });
+    }, [showModal, setShowModal, setModalCallback]);
 
     if (!showModal) return null;
     const h = getH();
@@ -2225,8 +2234,8 @@
       h('div', { className: 'confirm-box', onClick: (e) => e.stopPropagation() },
         h('p', null, displayMessage),
         h('div', { className: 'confirm-actions' },
-          h('button', { type: 'button', className: 'mini-btn', onClick: () => { if (modalCallback) modalCallback(); } }, 'Confirm'),
-          h('button', { type: 'button', className: 'mini-btn ghost', onClick: () => { setShowModal(false); if (setModalCallback) setModalCallback(null); } }, 'Cancel')
+          h('button', { type: 'button', className: 'omni-flat-icon-btn', style: { flex: 1, minHeight: 44, height: 44, padding: '0 18px' }, onClick: () => { setShowModal(false); if (setModalCallback) setModalCallback(null); } }, 'Cancel'),
+          h('button', { type: 'button', className: 'omni-flat-cta', style: { flex: 1, minHeight: 44, height: 44 }, onClick: () => { if (modalCallback) modalCallback(); } }, 'Confirm')
         )
       )
     );

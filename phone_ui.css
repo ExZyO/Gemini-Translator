@@ -24,6 +24,8 @@
   --omni-glass-sheen: 0.7;
   --omni-poster-radius: 10px;
   --omni-nav-h: 54px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
 
   /* Unidirectional phone token aliases driven by omni_theme_engine.js */
   --p-canvas: var(--omni-canvas);
@@ -170,12 +172,12 @@ body {
 
 .app-main,
 .omni-main {
-  padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(96px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
 body.has-audio-mini .app-main,
 body.has-audio-mini .omni-main {
-  padding-bottom: calc(164px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(164px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
 /* ── Safe Touch / Long-Press Hygiene ── */
@@ -203,7 +205,7 @@ button,
   justify-content: space-between;
   gap: 8px;
   min-height: 52px;
-  padding: calc(6px + env(safe-area-inset-top, 0px)) 12px 6px 16px;
+  padding: calc(6px + var(--safe-top, env(safe-area-inset-top, 0px))) 12px 6px 16px;
   background: color-mix(in srgb, var(--p-canvas) 90%, transparent);
   -webkit-backdrop-filter: blur(18px);
   backdrop-filter: blur(18px);
@@ -514,7 +516,7 @@ button,
 .omni-nav-wrap {
   position: fixed;
   left: 50%;
-  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(12px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
   transform: translateX(-50%) translateY(0);
   width: min(404px, calc(100vw - 32px));
   z-index: 850;
@@ -539,7 +541,7 @@ button,
 
 /* Navbar stays pinned at bottom; only shift Quiet Strip above Audio Mini Player */
 body.has-audio-mini .omni-quiet-strip {
-  bottom: calc(156px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(156px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
 .omni-nav-wrap.is-hidden {
@@ -582,8 +584,8 @@ body.has-audio-mini .omni-quiet-strip {
 }
 
 .omni-nav-wrap.is-classic .omni-nav-pill {
-  height: calc(60px + env(safe-area-inset-bottom, 0px));
-  padding: 4px 6px env(safe-area-inset-bottom, 0px);
+  height: calc(60px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
+  padding: 4px 6px var(--safe-bottom, env(safe-area-inset-bottom, 0px));
   border-radius: 0;
   background: var(--p-surface, #1A1D24);
   -webkit-backdrop-filter: none;
@@ -656,7 +658,7 @@ body.has-audio-mini .omni-quiet-strip {
 
 .omni-nav-wrap.is-classic .omni-nav-thumb {
   top: 6px;
-  bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(6px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
   border-radius: 14px;
 }
 
@@ -775,7 +777,7 @@ body.has-audio-mini .omni-quiet-strip {
   justify-content: space-between;
   gap: 8px;
   min-height: 54px;
-  padding: calc(6px + env(safe-area-inset-top, 0px)) 8px 6px 8px;
+  padding: calc(6px + var(--safe-top, env(safe-area-inset-top, 0px))) 8px 6px 8px;
   background: color-mix(in srgb, var(--p-canvas) 94%, transparent);
   -webkit-backdrop-filter: blur(20px);
   backdrop-filter: blur(20px);
@@ -792,7 +794,7 @@ body.has-audio-mini .omni-quiet-strip {
   grid-auto-flow: column;
   grid-auto-columns: 1fr;
   align-items: center;
-  padding: 6px 6px calc(8px + env(safe-area-inset-bottom, 0px));
+  padding: 6px 6px calc(8px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
   background: color-mix(in srgb, var(--p-surface) 95%, transparent);
   -webkit-backdrop-filter: blur(22px);
   backdrop-filter: blur(22px);
@@ -859,7 +861,7 @@ body.has-audio-mini .omni-quiet-strip {
 .omni-quiet-strip {
   position: fixed;
   left: 50%;
-  bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(88px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
   transform: translateX(-50%);
   width: min(376px, calc(100vw - 24px));
   z-index: 980;
@@ -882,11 +884,11 @@ body.has-audio-mini .omni-quiet-strip {
 }
 
 body.has-audio-mini .omni-quiet-strip {
-  bottom: calc(146px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(146px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
 body.is-multi-select .omni-quiet-strip {
-  bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(74px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
 .omni-quiet-strip.is-error {
@@ -1086,7 +1088,7 @@ body.is-multi-select .omni-quiet-strip {
   color: var(--p-ink) !important;
   border: none !important;
   border-radius: 22px 22px 0 0 !important;
-  padding: 8px 0 calc(20px + env(safe-area-inset-bottom, 0px));
+  padding: 8px 0 calc(20px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
   overflow-y: auto;
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
@@ -1096,7 +1098,7 @@ body.is-multi-select .omni-quiet-strip {
 }
 
 .sheet {
-  padding: 12px 16px calc(24px + env(safe-area-inset-bottom, 0px)) !important;
+  padding: 12px 16px calc(24px + var(--safe-bottom, env(safe-area-inset-bottom, 0px))) !important;
 }
 
 .sheet-handle {
@@ -1341,7 +1343,7 @@ body.is-multi-select .omni-quiet-strip {
   position: fixed;
   left: 12px;
   right: 12px;
-  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(12px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
   z-index: 640;
   display: flex;
   align-items: center;
@@ -1369,7 +1371,7 @@ body.is-multi-select .omni-quiet-strip {
   );
   color: var(--p-ink);
   overflow-y: auto;
-  padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(28px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
 
@@ -1378,7 +1380,7 @@ body.is-multi-select .omni-quiet-strip {
    ========================================================================== */
 
 .omni-page-hd {
-  padding: calc(env(safe-area-inset-top, 10px) + 12px) 16px 10px;
+  padding: calc(var(--safe-top, env(safe-area-inset-top, 10px)) + 12px) 16px 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1618,16 +1620,21 @@ body.is-multi-select .omni-quiet-strip {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 44px;
-  padding: 0 18px;
+  min-height: 48px;
+  height: 48px;
+  padding: 0 20px;
   border: none !important;
   border-radius: 999px !important;
   background: var(--p-accent) !important;
   color: var(--p-accent-ink) !important;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 750;
   cursor: pointer;
-  flex: 1;
+  flex: 0 0 auto;
+}
+
+.omni-cta-row > .omni-flat-cta {
+  flex: 1 1 0%;
 }
 
 .omni-flat-icon-btn,
@@ -1705,7 +1712,7 @@ body.is-multi-select .omni-quiet-strip {
   top: 0;
   left: 0;
   right: 0;
-  padding: calc(env(safe-area-inset-top, 10px) + 12px) 16px 8px;
+  padding: calc(var(--safe-top, env(safe-area-inset-top, 10px)) + 12px) 16px 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2030,7 +2037,7 @@ body.is-multi-select .omni-quiet-strip {
   background: var(--p-canvas);
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding-bottom: calc(48px + env(safe-area-inset-bottom, 16px));
+  padding-bottom: calc(48px + var(--safe-bottom, env(safe-area-inset-bottom, 16px)));
 }
 
 .omni-details-inner {
@@ -2046,7 +2053,7 @@ body.is-multi-select .omni-quiet-strip {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: calc(env(safe-area-inset-top, 10px) + 10px) 16px 10px;
+  padding: calc(var(--safe-top, env(safe-area-inset-top, 10px)) + 10px) 16px 10px;
   background: linear-gradient(180deg, rgba(17, 19, 24, 0.88) 0%, rgba(17, 19, 24, 0) 100%);
 }
 

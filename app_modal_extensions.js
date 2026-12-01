@@ -81,7 +81,7 @@
         style: {
           display: 'flex',
           flexDirection: 'column',
-          padding: 'max(14px, env(safe-area-inset-top, 14px)) 16px 10px',
+          padding: 'max(14px, var(--safe-top, env(safe-area-inset-top, 14px))) 16px 10px',
           borderBottom: '1px solid var(--p-hairline)',
           background: 'var(--p-canvas, #111318)',
           gap: 10,

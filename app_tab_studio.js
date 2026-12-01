@@ -85,7 +85,7 @@
             else if (typeof window.initMerger === 'function') window.initMerger();
           }
         } catch (e) {
-          if (typeof setPanelError === 'function') setPanelError(e.message);
+          toast?.(e?.message || 'Reset failed', 'error');
         }
       });
     };

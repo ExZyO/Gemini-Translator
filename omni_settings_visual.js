@@ -185,7 +185,7 @@
           zIndex: 14,
           background: 'var(--p-canvas, var(--omni-canvas, #111318))',
           borderBottom: '1px solid var(--p-hairline, rgba(255,255,255,0.065))',
-          paddingTop: 4,
+          paddingTop: 'calc(var(--safe-top, env(safe-area-inset-top, 0px)) + 10px)',
           paddingBottom: 12
         }
       },

@@ -187,6 +187,8 @@
       cleanBookAuthor,
       handleRestoreNovel,
       handlePermanentDelete,
+      handleRestoreAllTrash,
+      handleEmptyTrash,
       clearAllNovelHistory,
       libCollapsed = { books: false, history: false },
       setLibCollapsed,
@@ -230,6 +232,32 @@
         return true;
       });
     }, [moreSheetOpen]);
+
+    useEffect(() => {
+      if (typeof window === 'undefined' || !window.OmniBackStack?.push || !importMenuOpen) return;
+      return window.OmniBackStack.push('lib-import-menu', () => {
+        setImportMenuOpen(false);
+        return true;
+      });
+    }, [importMenuOpen]);
+
+    useEffect(() => {
+      if (typeof window === 'undefined' || !window.OmniBackStack?.push || (!libSearchOpen && !libQuery)) return;
+      return window.OmniBackStack.push('lib-search-bar', () => {
+        if (typeof setLibQuery === 'function') setLibQuery('');
+        setLibSearchOpen(false);
+        return true;
+      });
+    }, [libSearchOpen, libQuery]);
+
+    useEffect(() => {
+      if (typeof window === 'undefined' || !window.OmniBackStack?.push || libTab === 'all') return;
+      return window.OmniBackStack.push('lib-subtab', () => {
+        if (typeof setLibTab === 'function') setLibTab('all');
+        setSelectedBookIds([]);
+        return true;
+      });
+    }, [libTab]);
 
     useEffect(() => {
       if (typeof document !== 'undefined' && document.body) {
@@ -1082,7 +1110,7 @@
           onClick: () => {
             setLibTab(tab.id);
             setSelectedBookIds([]);
-            if (tab.id === 'trash') loadTrashCount();
+            if (tab.id === 'trash') loadTrashCount(true);
           }
         }, tab.label))
       ),

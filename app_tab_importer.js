@@ -222,6 +222,16 @@
       else if (novelSearchFilter === 'Lnori' && importCategoryTab !== 'ln') setImportCategoryTab('ln');
     }, [novelSearchFilter]);
 
+    useEffect(() => {
+      if (typeof window === 'undefined' || !window.OmniBackStack?.push || !sourcesModalOpen) return;
+      return window.OmniBackStack.push('discover-sources-info', () => { setSourcesModalOpen(false); return true; });
+    }, [sourcesModalOpen]);
+
+    useEffect(() => {
+      if (typeof window === 'undefined' || !window.OmniBackStack?.push || !showLofterModal) return;
+      return window.OmniBackStack.push('lofter-auth-modal', () => { setShowLofterModal(false); return true; });
+    }, [showLofterModal]);
+
     const handleLofterInAppLogin = async () => {
       setIsLofterConnecting(true);
       try {

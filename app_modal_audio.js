@@ -100,7 +100,7 @@
         className: 'swift-mini-player',
         style: {
           position: 'fixed',
-          bottom: 'calc(76px + env(safe-area-inset-bottom, 0px))',
+          bottom: 'calc(76px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)))',
           left: 12,
           right: 12,
           maxWidth: 480,
@@ -351,7 +351,7 @@
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'space-between',
-          padding: 'calc(16px + env(safe-area-inset-top, 0px)) 20px calc(24px + env(safe-area-inset-bottom, 0px)) 20px',
+          padding: 'calc(16px + var(--safe-top, env(safe-area-inset-top, 0px))) 20px calc(24px + var(--safe-bottom, env(safe-area-inset-bottom, 0px))) 20px',
           background: amoledMode
             ? '#000000'
             : 'linear-gradient(180deg, #181A20 0%, #0F1014 100%)',
@@ -1093,7 +1093,7 @@
       hasBgDl && h('div', {
         style: {
           position: 'fixed',
-          bottom: audioPlayerState?.currentBook ? 'calc(164px + env(safe-area-inset-bottom, 16px))' : 'calc(88px + env(safe-area-inset-bottom, 16px))',
+          bottom: audioPlayerState?.currentBook ? 'calc(164px + var(--safe-bottom, env(safe-area-inset-bottom, 16px)))' : 'calc(88px + var(--safe-bottom, env(safe-area-inset-bottom, 16px)))',
           left: 12,
           right: 12,
           maxWidth: 480,

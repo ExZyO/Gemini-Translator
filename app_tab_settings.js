@@ -448,7 +448,7 @@
         zIndex: 14,
         background: 'var(--p-canvas, #111318)',
         borderBottom: '1px solid var(--p-hairline, rgba(255,255,255,0.065))',
-        padding: '6px 0 12px',
+        padding: 'calc(var(--safe-top, env(safe-area-inset-top, 0px)) + 10px) 0 12px',
         marginBottom: 8,
         display: 'flex',
         alignItems: 'center',
@@ -1415,7 +1415,7 @@
             id: 'system',
             icon: 'Settings',
             title: 'Hardware, Telemetry & System',
-            sub: `v${appVersion} (Build ${appVersionCode || 8567}) · WakeLock ${deviceWakeLock ? 'On' : 'Off'}`,
+            sub: `v${appVersion} (Build ${appVersionCode || 8568}) · WakeLock ${deviceWakeLock ? 'On' : 'Off'}`,
             keywords: 'wakelock keep awake live logs logcat adb telemetry server debugging update apk force clear cache notifications battery unrestricted pwa install reset shortcuts'
           }
         ]
@@ -1429,7 +1429,7 @@
       h('div', { className: 'omni-page-hd' },
         h('div', { style: { minWidth: 0 } },
           h('h1', { className: 'omni-page-title' }, 'Settings'),
-          h('div', { className: 'omni-page-sub' }, `v${appVersion} (Build ${appVersionCode || 8567}) · ${amoledMode ? 'AMOLED Pitch Black' : 'Elevated Dark'}`)
+          h('div', { className: 'omni-page-sub' }, `v${appVersion} (Build ${appVersionCode || 8568}) · ${amoledMode ? 'AMOLED Pitch Black' : 'Elevated Dark'}`)
         ),
         h('div', { className: 'omni-header-actions' },
           h('button', {

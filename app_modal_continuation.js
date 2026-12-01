@@ -28,6 +28,17 @@
       handleSelectContinuationSource,
       handleExecuteContinuation
     } = props;
+    const ReactObj = typeof React !== 'undefined' ? React : (typeof window !== 'undefined' ? window.React : null);
+    ReactObj?.useEffect?.(() => {
+      if (!modalData?.isOpen || typeof window === 'undefined' || !window.OmniBackStack?.push) return undefined;
+      return window.OmniBackStack.push('ongoing-epub-modal', () => {
+        if (!modalData.isFetching) {
+          if (typeof onClose === 'function') onClose();
+          else if (typeof setOngoingEpubModal === 'function') setOngoingEpubModal(null);
+        }
+        return true;
+      });
+    }, [modalData?.isOpen, modalData?.isFetching, onClose, setOngoingEpubModal]);
     if (!modalData || !modalData.isOpen) return null;
     const ongoingEpubModal = modalData;
     const h = getH();
@@ -121,8 +132,7 @@
       // Apple-style Top Navigation Bar
       h('div', {
         style: {
-          height: 56,
-          minHeight: 56,
+          minHeight: 'calc(56px + var(--safe-top, env(safe-area-inset-top, 0px)))',
           borderBottom: '1px solid var(--hairline)',
           background: 'rgba(18, 18, 22, 0.85)',
           backdropFilter: 'blur(20px)',
@@ -130,7 +140,7 @@
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '0 16px',
+          padding: 'var(--safe-top, env(safe-area-inset-top, 0px)) 16px 0',
           zIndex: 2
         }
       },

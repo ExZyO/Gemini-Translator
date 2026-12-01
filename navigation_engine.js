@@ -232,7 +232,8 @@
     }
 
     let appUrlOpenHandle = null;
-    if (typeof window !== 'undefined' && window.Capacitor?.Plugins?.App) {
+    const isNativeAndroidApp = typeof window !== 'undefined' && window.NativeBridge && typeof window.NativeBridge.isAndroid === 'function' && window.NativeBridge.isAndroid();
+    if (!isNativeAndroidApp && typeof window !== 'undefined' && window.Capacitor?.Plugins?.App) {
       const res = window.Capacitor.Plugins.App.addListener('appUrlOpen', function (data) {
         if (data?.url) {
           try {
@@ -273,9 +274,16 @@
   function initBackButtonHandler(actions) {
     actions = actions || {};
     let lastBackPress = 0;
+    let lastDispatchAt = 0;
     let removeListener = null;
 
     const handleAppBack = function () {
+      const nowDispatch = Date.now();
+      if (nowDispatch - lastDispatchAt < 180) {
+        return true;
+      }
+      lastDispatchAt = nowDispatch;
+
       // 1. Chapter Preview Mode in Edit Ebook
       if (global.isEpubEditorPreviewActive && typeof global.exitEpubEditorPreview === 'function') {
         global.exitEpubEditorPreview();
@@ -404,7 +412,8 @@
       global.handleHardwareBack = handleAppBack;
     }
 
-    if (typeof window !== 'undefined' && window.Capacitor?.Plugins?.App) {
+    const isNativeAndroidApp = typeof window !== 'undefined' && window.NativeBridge && typeof window.NativeBridge.isAndroid === 'function' && window.NativeBridge.isAndroid();
+    if (!isNativeAndroidApp && typeof window !== 'undefined' && window.Capacitor?.Plugins?.App) {
       const res = window.Capacitor.Plugins.App.addListener('backButton', function () {
         handleAppBack();
       });
