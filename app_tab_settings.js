@@ -1193,7 +1193,7 @@
     // ── Sub-View 7: Hardware, Telemetry & App Build ──
     if (activeSubView === 'system') {
       return h('div', { className: 'omni-subpage-pad' },
-        subHeader('Hardware, Telemetry & System', `v${appVersion} (Build ${appVersionCode || 8567})`),
+        subHeader('Hardware, Telemetry & System', `v${appVersion} (Build ${appVersionCode || 8569})`),
 
         availableUpdate && h('div', {
           style: {
@@ -1278,7 +1278,7 @@
         sectionTitle('APP BUILD & ANDROID PERMISSIONS', `v${appVersion}`),
         h('div', { className: 'omni-hairline-row', style: { justifyContent: 'space-between', padding: '14px 0' } },
           h('span', { style: { fontSize: 13.5, fontWeight: 500, color: '#F5F5F5' } }, 'Check for App Updates'),
-          h('button', { type: 'button', style: ghostBtnStyle, onClick: () => checkForAppUpdate(true) }, ic('RefreshCw', 13), `v${appVersion} (${appVersionCode || 8567})`)
+          h('button', { type: 'button', style: ghostBtnStyle, onClick: () => checkForAppUpdate(true) }, ic('RefreshCw', 13), `v${appVersion} (${appVersionCode || 8569})`)
         ),
         h('div', { className: 'omni-hairline-row', style: { justifyContent: 'space-between', padding: '14px 0' } },
           h('span', { style: { fontSize: 13.5, fontWeight: 500, color: '#F5F5F5' } }, 'Notifications & Completion Alerts'),
@@ -1415,7 +1415,7 @@
             id: 'system',
             icon: 'Settings',
             title: 'Hardware, Telemetry & System',
-            sub: `v${appVersion} (Build ${appVersionCode || 8568}) · WakeLock ${deviceWakeLock ? 'On' : 'Off'}`,
+            sub: `v${appVersion} (Build ${appVersionCode || 8569}) · WakeLock ${deviceWakeLock ? 'On' : 'Off'}`,
             keywords: 'wakelock keep awake live logs logcat adb telemetry server debugging update apk force clear cache notifications battery unrestricted pwa install reset shortcuts'
           }
         ]
@@ -1429,7 +1429,7 @@
       h('div', { className: 'omni-page-hd' },
         h('div', { style: { minWidth: 0 } },
           h('h1', { className: 'omni-page-title' }, 'Settings'),
-          h('div', { className: 'omni-page-sub' }, `v${appVersion} (Build ${appVersionCode || 8568}) · ${amoledMode ? 'AMOLED Pitch Black' : 'Elevated Dark'}`)
+          h('div', { className: 'omni-page-sub' }, `v${appVersion} (Build ${appVersionCode || 8569}) · ${amoledMode ? 'AMOLED Pitch Black' : 'Elevated Dark'}`)
         ),
         h('div', { className: 'omni-header-actions' },
           h('button', {

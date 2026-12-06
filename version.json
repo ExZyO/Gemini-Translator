@@ -1,11 +1,11 @@
 {
-  "version": "8.23.3",
-  "versionCode": 8568,
-  "apkUrl": "https://github.com/ExZyO/Gemini-Translator/releases/download/v8.23.3/GeminiTranslator.apk",
-  "debugApkUrl": "https://github.com/ExZyO/Gemini-Translator/releases/download/v8.23.3/GeminiTLD-Debug.apk",
-  "downloadUrl": "https://github.com/exzyo/gemini-translator/releases/download/v8.23.3/app-release.apk",
-  "releasePage": "https://github.com/ExZyO/Gemini-Translator/releases/tag/v8.23.3",
-  "releaseDate": "2026-12-01",
-  "releaseNotes": "v8.23.3: Fixed Recycle Bin Restore All & Empty Bin actions, enlarged Book Details Continue button to full 48px touch height, fixed Android 1-step edge/back navigation across all nested sheets and subpages with double-fire protection, added native Android status bar & display cutout safe-area inset injection across every header, and verified all tab/modal handlers.",
-  "releaseUrl": "https://github.com/ExZyO/Gemini-Translator/releases/tag/v8.23.3"
+  "version": "8.23.4",
+  "versionCode": 8569,
+  "apkUrl": "https://github.com/ExZyO/Gemini-Translator/releases/download/v8.23.4/GeminiTranslator.apk",
+  "debugApkUrl": "https://github.com/ExZyO/Gemini-Translator/releases/download/v8.23.4/GeminiTLD-Debug.apk",
+  "downloadUrl": "https://github.com/exzyo/gemini-translator/releases/download/v8.23.4/app-release.apk",
+  "releasePage": "https://github.com/ExZyO/Gemini-Translator/releases/tag/v8.23.4",
+  "releaseDate": "2026-12-06",
+  "releaseNotes": "v8.23.4 (Batch 1 + OmniTrack Motion Pass): Added GPU-composited 1-frame double-rAF reveal and 1/3-width slide transitions on Book Details and Artwork Picker, crisp asymmetric exits, spring press bounce on cards/rows/buttons, content-visibility scrolling optimizations, removed modal backdrop blur overhead, added 400ms double-tap navigation guard, registered Library Multi-Select More sheet on Android Back stack, and restored the empty-search Reset View button.",
+  "releaseUrl": "https://github.com/ExZyO/Gemini-Translator/releases/tag/v8.23.4"
 }

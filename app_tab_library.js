@@ -251,6 +251,14 @@
     }, [libSearchOpen, libQuery]);
 
     useEffect(() => {
+      if (!moreSheetOpen || typeof window === 'undefined' || !window.OmniBackStack?.push) return undefined;
+      return window.OmniBackStack.push('lib-more-sheet', () => {
+        setMoreSheetOpen(false);
+        return true;
+      });
+    }, [moreSheetOpen]);
+
+    useEffect(() => {
       if (typeof window === 'undefined' || !window.OmniBackStack?.push || libTab === 'all') return;
       return window.OmniBackStack.push('lib-subtab', () => {
         if (typeof setLibTab === 'function') setLibTab('all');
@@ -653,6 +661,7 @@
       }
     };
 
+    const lastCardNavAtRef = useRef(0);
     const handleCardClick = (item, e) => {
       const id = item.id || item.title;
       if (longPressTriggered.current[id]) {
@@ -665,10 +674,15 @@
       }
       if (isSelectMode) {
         toggleSelectBook(id);
-      } else if (typeof setActiveBookMenuNovel === 'function') {
-        setActiveBookMenuNovel(item);
       } else {
-        openReaderForBook(item);
+        const now = Date.now();
+        if (now - lastCardNavAtRef.current < 400) return;
+        lastCardNavAtRef.current = now;
+        if (typeof setActiveBookMenuNovel === 'function') {
+          setActiveBookMenuNovel(item);
+        } else {
+          openReaderForBook(item);
+        }
       }
     };
 
@@ -955,6 +969,19 @@
               ? `Nothing found for "${libQuery}".`
               : 'Discover novels online or restore existing EPUB files into your local shelf.'
           ),
+          (libQuery || libTab !== 'all') && h('div', { style: { display: 'flex', gap: 10, justifyContent: 'center', marginBottom: 14 } },
+            h('button', {
+              type: 'button',
+              className: 'omni-soft-tab active',
+              style: { height: 38, padding: '0 18px' },
+              onClick: () => {
+                setLibQuery('');
+                setLibSearchOpen(false);
+                setLibTab('all');
+                toast?.('Library view reset to All Books.', 'info');
+              }
+            }, ic(window.RotateCcw || 'RotateCcw', 13), 'Reset View')
+          ),
           !libQuery && h('div', { style: { display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' } },
             h('button', {
               type: 'button',
@@ -1041,7 +1068,7 @@
               )),
 
       // 2. Quick "+" Import Drawer (Frameless Hairline Rows — hidden inputs live in AppTabsContainer)
-      importMenuOpen && !isSelectMode && h('div', { style: { marginBottom: 10, borderTop: '0.6px solid var(--omni-hairline)' } },
+      importMenuOpen && !isSelectMode && h('div', { className: 'omni-drawer-reveal', style: { marginBottom: 10, borderTop: '0.6px solid var(--omni-hairline)' } },
         h('div', { className: 'omni-hairline-row', onClick: () => { setImportMenuOpen(false); epubRestoreInputRef.current?.click(); } },
           h('div', { style: { display: 'flex', alignItems: 'center', gap: 10 } },
             ic(window.Download || 'Download', 17),

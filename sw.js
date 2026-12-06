@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gemini-translator-v8.23.3';
+const CACHE_NAME = 'gemini-translator-v8.23.4';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',

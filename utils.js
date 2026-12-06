@@ -2177,6 +2177,105 @@ window.handleImageErrorFallback = handleImageErrorFallback;
 window.swapPronouns = swapPronouns;
 window.getProviderFallbackModel = getProviderFallbackModel;
 
+/**
+ * 1-frame double-rAF GPU reveal + fast asymmetric exit transition hook.
+ * Mirrors OmniTrack's withFrameNanos reveal so Frame 1 never drops on heavy screens.
+ */
+function useOmniScreenTransition(isOpen, onClose, exitMs) {
+    const R = (typeof React !== 'undefined' && React) || (typeof window !== 'undefined' && window.React) || null;
+    const useState = (R && R.useState) || function (v) { return [v, function () {}]; };
+    const useEffect = (R && R.useEffect) || function () {};
+    const useRef = (R && R.useRef) || function (v) { return { current: v }; };
+
+    const duration = typeof exitMs === 'number' ? exitMs : 135;
+    const [phase, setPhase] = useState('idle');
+    const phaseRef = useRef('idle');
+    const closeTimerRef = useRef(null);
+    const onCloseRef = useRef(onClose);
+    onCloseRef.current = onClose;
+
+    const updatePhase = (nextPhase) => {
+        phaseRef.current = nextPhase;
+        setPhase(nextPhase);
+    };
+
+    useEffect(() => {
+        if (closeTimerRef.current) {
+            clearTimeout(closeTimerRef.current);
+            closeTimerRef.current = null;
+        }
+        if (!isOpen) {
+            updatePhase('idle');
+            return undefined;
+        }
+        updatePhase('idle');
+        let raf1 = 0;
+        let raf2 = 0;
+        let cancelled = false;
+        const enterNow = () => {
+            if (!cancelled) updatePhase('entered');
+        };
+        const safetyTimer = setTimeout(enterNow, 40);
+        if (typeof requestAnimationFrame === 'function') {
+            raf1 = requestAnimationFrame(() => {
+                raf2 = requestAnimationFrame(() => {
+                    clearTimeout(safetyTimer);
+                    enterNow();
+                });
+            });
+        } else {
+            clearTimeout(safetyTimer);
+            enterNow();
+        }
+        return () => {
+            cancelled = true;
+            clearTimeout(safetyTimer);
+            if (raf1 && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf1);
+            if (raf2 && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf2);
+        };
+    }, [isOpen]);
+
+    useEffect(() => () => {
+        if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    }, []);
+
+    const triggerClose = () => {
+        if (phaseRef.current === 'exiting') return;
+        if (!duration || duration <= 0) {
+            if (typeof onCloseRef.current === 'function') onCloseRef.current();
+            return;
+        }
+        updatePhase('exiting');
+        if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = setTimeout(() => {
+            closeTimerRef.current = null;
+            if (typeof onCloseRef.current === 'function') onCloseRef.current();
+        }, duration);
+    };
+
+    const animClass = `omni-anim-screen${phase === 'entered' ? ' is-entered' : ''}${phase === 'exiting' ? ' is-exiting' : ''}`;
+    return { phase, animClass, triggerClose };
+}
+
+/**
+ * Rapid-tap navigation debounce gate (default 420ms) matching OmniTrack navigateDebounced.
+ */
+function createNavigationDebounce(windowMs) {
+    const gap = typeof windowMs === 'number' ? windowMs : 420;
+    let lastAt = 0;
+    return function canNavigate() {
+        const now = Date.now();
+        if (now - lastAt < gap) return false;
+        lastAt = now;
+        return true;
+    };
+}
+
+if (typeof window !== 'undefined') {
+    window.useOmniScreenTransition = useOmniScreenTransition;
+    window.createNavigationDebounce = createNavigationDebounce;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         escapeXml,
@@ -2255,7 +2354,9 @@ if (typeof module !== 'undefined' && module.exports) {
         handleImageErrorFallback,
         escapeRegExp,
         stripHtml,
-        clearNativeImageBlobCache
+        clearNativeImageBlobCache,
+        useOmniScreenTransition,
+        createNavigationDebounce
     };
 }
 })();

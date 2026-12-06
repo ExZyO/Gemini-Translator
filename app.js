@@ -7,7 +7,7 @@
       console.warn("Global error caught:", event.message, event.filename, event.lineno);
     });
 
-    let VERSION = '8.23.3';
+    let VERSION = '8.23.4';
 
     // Destructure Core App Utilities, Icons, Tooltips, Estimators, Models, and Constants from window
     const {
@@ -333,17 +333,25 @@
       const [trashList, setTrashList] = useState([]);
       const [trashCount, setTrashCount] = useState(0);
       const trashCountDebounceRef = useRef(null);
+      const trashFetchFullPendingRef = useRef(false);
 
       const loadTrashCount = useCallback(async (fetchFullList = false) => {
         if (!window.GeminiNovelDB) return;
+        if (fetchFullList) {
+          if (trashCountDebounceRef.current) { clearTimeout(trashCountDebounceRef.current); trashCountDebounceRef.current = null; }
+          trashFetchFullPendingRef.current = false;
+          try {
+            const list = await window.GeminiNovelDB.getTrashNovels();
+            setTrashList(list || []);
+            setTrashCount((list || []).length);
+          } catch (e) { setTrashCount(0); }
+          return;
+        }
         if (trashCountDebounceRef.current) clearTimeout(trashCountDebounceRef.current);
         trashCountDebounceRef.current = setTimeout(async () => {
+          trashCountDebounceRef.current = null;
           try {
-            if (fetchFullList) {
-              const list = await window.GeminiNovelDB.getTrashNovels();
-              setTrashList(list || []);
-              setTrashCount((list || []).length);
-            } else if (typeof window.GeminiNovelDB.getTrashCount === 'function') {
+            if (typeof window.GeminiNovelDB.getTrashCount === 'function') {
               const count = await window.GeminiNovelDB.getTrashCount();
               setTrashCount(count || 0);
             } else {
@@ -351,9 +359,7 @@
               setTrashList(list || []);
               setTrashCount((list || []).length);
             }
-          } catch (e) {
-            setTrashCount(0);
-          }
+          } catch (e) { setTrashCount(0); }
         }, 150);
       }, []);
 

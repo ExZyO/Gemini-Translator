@@ -363,19 +363,19 @@
         return true;
       }
 
-      // 7. React App Modals, Artwork Picker, Multi-Select & Settings Sub-Views
+      // 7. React App Modals, Artwork Picker, LIFO Stack -> then Multi-Select & Settings Sub-Views
       if (typeof global.closeOmniArtworkPicker === 'function' && global.closeOmniArtworkPicker()) {
         return true;
+      }
+      if (typeof actions.closeActiveModal === 'function') {
+        const handled = actions.closeActiveModal();
+        if (handled) return true;
       }
       if (typeof global.exitLibraryMultiSelect === 'function' && global.exitLibraryMultiSelect()) {
         return true;
       }
       if (typeof global.exitSettingsSubView === 'function' && global.exitSettingsSubView()) {
         return true;
-      }
-      if (typeof actions.closeActiveModal === 'function') {
-        const handled = actions.closeActiveModal();
-        if (handled) return true;
       }
 
       // 8. Secondary Tab -> Return to Library or Translate

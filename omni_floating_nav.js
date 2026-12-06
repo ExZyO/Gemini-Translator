@@ -168,7 +168,9 @@
           (bodyEl && bodyEl.scrollTop) || 0
         );
       }
-      function onScroll() {
+      var rafId = 0;
+      function applyScroll() {
+        rafId = 0;
         var y = getScrollY();
         var prev = lastScrollYRef.current;
         var dy = y - prev;
@@ -180,6 +182,14 @@
           setIsCompact(false);
         }
         lastScrollYRef.current = y;
+      }
+      function onScroll() {
+        if (rafId) return;
+        if (typeof requestAnimationFrame === 'function') {
+          rafId = requestAnimationFrame(applyScroll);
+        } else {
+          applyScroll();
+        }
       }
       function onDocScrollCapture(e) {
         if (typeof document === 'undefined') return;
@@ -193,6 +203,7 @@
         document.addEventListener('scroll', onDocScrollCapture, { capture: true, passive: true });
       }
       return function () {
+        if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
         window.removeEventListener('scroll', onScroll);
         if (typeof document !== 'undefined') {
           document.removeEventListener('scroll', onDocScrollCapture, { capture: true });

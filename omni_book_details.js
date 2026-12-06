@@ -65,6 +65,17 @@
 
     const dragRef = useRef({ active: false, startX: 0, startY: 0, origFx: 0, origFy: 0 });
     const previewRef = useRef(null);
+    const { animClass, triggerClose } = (typeof window !== 'undefined' && window.useOmniScreenTransition)
+      ? window.useOmniScreenTransition(Boolean(isOpen && book), onClose, 135)
+      : { animClass: 'is-entered', triggerClose: onClose };
+    const artCloseRef = useRef(triggerClose);
+    artCloseRef.current = () => {
+      if (typeof window !== 'undefined') {
+        window.OmniBackStack?.remove?.('artwork-picker');
+        if (window.closeOmniArtworkPicker) delete window.closeOmniArtworkPicker;
+      }
+      triggerClose?.();
+    };
 
     useEffect(() => {
       if (!isOpen || !book) return;
@@ -82,12 +93,12 @@
       let popReg = null;
       if (typeof window !== 'undefined') {
         window.closeOmniArtworkPicker = () => {
-          onClose?.();
+          artCloseRef.current?.();
           return true;
         };
         if (window.OmniBackStack && typeof window.OmniBackStack.push === 'function') {
           popReg = window.OmniBackStack.push('artwork-picker', () => {
-            onClose?.();
+            artCloseRef.current?.();
             return true;
           });
         }
@@ -186,11 +197,11 @@
       }
     };
 
-    return h('div', { className: 'omni-details-screen', style: { zIndex: 1320 } },
+    return h('div', { className: `omni-details-screen ${animClass}`, style: { zIndex: 1320 } },
       h('div', { className: 'omni-details-inner', style: { padding: '0 16px 40px' } },
         h('div', { className: 'omni-details-topbar', style: { paddingLeft: 0, paddingRight: 0 } },
           h('div', { style: { display: 'flex', alignItems: 'center', gap: 12 } },
-            h('button', { type: 'button', className: 'omni-circle-btn', onClick: onClose }, ic('ArrowLeft', 18)),
+            h('button', { type: 'button', className: 'omni-circle-btn', onClick: () => artCloseRef.current?.() }, ic('ArrowLeft', 18)),
             h('div', null,
               h('div', { style: { fontSize: 17, fontWeight: 750, color: '#F5F5F5' } }, 'Customize Cover & Banner'),
               h('div', { style: { fontSize: 11.5, color: 'rgba(255,255,255,0.5)' } }, 'Non-destructive pan, zoom & custom art')
@@ -406,6 +417,7 @@
     const useState = ReactObj?.useState || function (init) { return [init, function () {}]; };
     const useEffect = ReactObj?.useEffect || function () {};
     const useMemo = ReactObj?.useMemo || function (fn) { return fn(); };
+    const useRef = ReactObj?.useRef || function (init) { return { current: init }; };
 
     const omniPrefs = (window.OmniThemeEngine && window.OmniThemeEngine.useOmniPrefs)
       ? window.OmniThemeEngine.useOmniPrefs()
@@ -419,6 +431,17 @@
     const [visibleChaptersLimit, setVisibleChaptersLimit] = useState(140);
     const [artworkModalOpen, setArtworkModalOpen] = useState(false);
 
+    const { animClass: detailsAnimClass, triggerClose: handleAnimatedClose } = (typeof window !== 'undefined' && window.useOmniScreenTransition)
+      ? window.useOmniScreenTransition(Boolean(novel), onClose, 135)
+      : { animClass: 'is-entered', triggerClose: onClose };
+    const detailsCloseRef = useRef(handleAnimatedClose);
+    detailsCloseRef.current = () => {
+      if (typeof window !== 'undefined') {
+        window.OmniBackStack?.remove?.('book-details-screen');
+      }
+      if (typeof handleAnimatedClose === 'function') handleAnimatedClose();
+    };
+
     useEffect(() => {
       setLocalNovel(novel);
       setFullNovel(null);
@@ -426,23 +449,44 @@
       setChapterQuery('');
       setVisibleChaptersLimit(140);
       let cancelled = false;
+      let rafId = 0;
+      let fallbackTimer = null;
+      let started = false;
+      const runLoad = () => {
+        if (cancelled || started) return;
+        started = true;
+        if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
+        if (typeof loadFullNovel === 'function') {
+          Promise.resolve(loadFullNovel(novel)).then(loaded => {
+            if (!cancelled && loaded) {
+              setFullNovel(loaded);
+            }
+          }).catch(() => {});
+        }
+      };
       if (typeof loadFullNovel === 'function') {
-        Promise.resolve(loadFullNovel(novel)).then(loaded => {
-          if (!cancelled && loaded) {
-            setFullNovel(loaded);
-          }
-        }).catch(() => {});
+        fallbackTimer = setTimeout(runLoad, 32);
+        if (typeof requestAnimationFrame === 'function') {
+          rafId = requestAnimationFrame(runLoad);
+        } else {
+          runLoad();
+        }
       }
-      return () => { cancelled = true; };
+      return () => {
+        cancelled = true;
+        if (fallbackTimer) clearTimeout(fallbackTimer);
+        if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
+      };
     }, [novel]);
 
+    const novelKey = novel ? (novel.id || novel.title || '__active__') : '';
     useEffect(() => {
       if (!novel || typeof window === 'undefined' || !window.OmniBackStack?.push) return undefined;
       return window.OmniBackStack.push('book-details-screen', () => {
-        if (typeof onClose === 'function') onClose();
+        detailsCloseRef.current?.();
         return true;
       });
-    }, [novel, onClose]);
+    }, [Boolean(novel), novelKey]);
 
     const item = localNovel || novel;
     const mergedBook = Object.assign({}, item, fullNovel || {});
@@ -673,12 +717,12 @@
       return chapterSortAsc ? filtered : [...filtered].reverse();
     }, [rawChList, chapterQuery, chapterSortAsc]);
 
-    return h('div', { className: 'omni-details-screen' },
+    return h('div', { className: `omni-details-screen ${detailsAnimClass}` },
       h('div', { className: 'omni-details-inner' },
 
         // Sticky Top Controls
         h('div', { className: 'omni-details-topbar' },
-          h('button', { type: 'button', className: 'omni-circle-btn translucent', title: 'Back', onClick: onClose }, ic('ArrowLeft', 18)),
+          h('button', { type: 'button', className: 'omni-circle-btn translucent', title: 'Back', onClick: () => detailsCloseRef.current?.() }, ic('ArrowLeft', 18)),
           h('div', { className: 'omni-header-actions' },
             h('button', {
               type: 'button',

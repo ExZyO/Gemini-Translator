@@ -38,7 +38,7 @@
     }
 
     return h(React.Fragment, null,
-      tabEl,
+      tabEl && h('div', { key: activeTab || 'tab', className: 'omni-tab-stage' }, tabEl),
       // Mounted unconditionally so Restore & Continue EPUB pickers work from both Library and Discover
       h('input', {
         type: 'file',
